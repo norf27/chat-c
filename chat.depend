@@ -1,0 +1,34 @@
+# depslib dependency file v1.0
+1796082220 source:c:\users\niorf\desktop\chat\chat\main.c
+	<winsock2.h>
+	<windows.h>
+	<ws2tcpip.h>
+	<stdio.h>
+	<stdlib.h>
+	<string.h>
+	<pthread.h>
+	<signal.h>
+	"cliente.h"
+	"server.h"
+
+1796082104 c:\users\niorf\desktop\chat\chat\cliente.h
+	<winsock2.h>
+	<windows.h>
+	<ws2tcpip.h>
+	<stdio.h>
+	<stdlib.h>
+	<time.h>
+
+1796078794 c:\users\niorf\desktop\chat\chat\server.h
+	<winsock2.h>
+	<windows.h>
+	<ws2tcpip.h>
+	<stdio.h>
+	<stdlib.h>
+
+1796078965 source:c:\users\niorf\desktop\chat\chat\server.c
+	"server.h"
+
+1796081900 source:c:\users\niorf\desktop\chat\chat\cliente.c
+	"cliente.h"
+
