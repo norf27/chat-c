@@ -11,6 +11,7 @@ static int ponerNoBloqueante(SOCKET skt);
 static void limpiarServer(SOCKET* servidor, SOCKET* clientes);
 static int puertoValido(int puerto);
 void matarServidor();
+static int obtenerHoraMinutoSegundo(char *buf, size_t tam);
 void iniciarServer(int puerto)
 {
     WSADATA wsa;
@@ -171,12 +172,16 @@ static int mensajeValido(char * msj)
 }
 static int enviarMensaje(char* msj, SOCKET skt)
 {
+    char msjFinal[MAX_TAM_MSJ];
+    char hora[30];
     if(!mensajeValido(msj))
     {
         printf("Mensaje invalido, no se puede enviar\n");
         return ERROR;
     }
-	if(send(skt, msj, strlen(msj), 0) < 0)
+    obtenerHoraMinutoSegundo(hora, 30);
+    snprintf(msjFinal, MAX_TAM_MSJ, "[%s]%s", hora, msj);
+	if(send(skt, msjFinal, strlen(msjFinal), 0) < 0)
     {
 		printf("Error al enviar mensaje\n");
 		return ERROR;
@@ -245,3 +250,29 @@ void matarServidor()
 {
     serverCorriendo = 0;
 }
+static int obtenerHoraMinutoSegundo(char *buf, size_t tam)
+{
+    time_t ahora; //genera hora de ahora pero con todo junto hora, min, seg, etc
+    struct tm *infoLocal; //struct con todo x separado
+
+    if (buf == NULL || tam < 9)
+    {
+        return 0;
+    }
+
+    ahora = time(NULL); //tiempo como segundos desde nosecuando
+    if (ahora == (time_t)-1) //si ahora fallo
+    {
+        return 0;
+    }
+
+    infoLocal = localtime(&ahora);
+    if (infoLocal == NULL)
+    {
+        return 0;
+    }
+
+    return strftime(buf, tam, "%H:%M:%S", infoLocal) > 0;
+}
+
+

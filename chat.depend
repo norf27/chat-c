@@ -1,17 +1,25 @@
 # depslib dependency file v1.0
-1796082220 source:c:\users\niorf\desktop\chat\chat\main.c
+1796154089 source:c:\users\niorf\desktop\chat\chat\main.c
 	<winsock2.h>
 	<windows.h>
 	<ws2tcpip.h>
 	<stdio.h>
 	<stdlib.h>
 	<string.h>
-	<pthread.h>
 	<signal.h>
 	"cliente.h"
 	"server.h"
+	"consola.h"
 
-1796082104 c:\users\niorf\desktop\chat\chat\cliente.h
+1796155013 c:\users\niorf\desktop\chat\chat\cliente.h
+	<winsock2.h>
+	<windows.h>
+	<ws2tcpip.h>
+	<stdio.h>
+	<stdlib.h>
+	<pthread.h>
+
+1796155018 c:\users\niorf\desktop\chat\chat\server.h
 	<winsock2.h>
 	<windows.h>
 	<ws2tcpip.h>
@@ -19,16 +27,21 @@
 	<stdlib.h>
 	<time.h>
 
-1796078794 c:\users\niorf\desktop\chat\chat\server.h
-	<winsock2.h>
-	<windows.h>
-	<ws2tcpip.h>
-	<stdio.h>
-	<stdlib.h>
-
-1796078965 source:c:\users\niorf\desktop\chat\chat\server.c
+1796154983 source:c:\users\niorf\desktop\chat\chat\server.c
 	"server.h"
 
-1796081900 source:c:\users\niorf\desktop\chat\chat\cliente.c
+1796155419 source:c:\users\niorf\desktop\chat\chat\cliente.c
 	"cliente.h"
+
+1796152754 source:c:\users\niorf\desktop\chat\chat\consola.c
+	"consola.h"
+
+1796152461 c:\users\niorf\desktop\chat\chat\consola.h
+	<stdio.h>
+	<stdlib.h>
+	<string.h>
+	<ctype.h>
+	<errno.h>
+	<winsock2.h>
+	<ws2tcpip.h>
 

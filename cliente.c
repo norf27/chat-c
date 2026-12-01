@@ -1,5 +1,7 @@
 #include "cliente.h"
-
+#define RED     "\033[31m"
+#define GREEN   "\033[32m"
+#define RESET   "\033[0m"
 /*
 struct sockaddr_in{
 	short int sin_family; 			//familia de direcciones. AF_INET
@@ -10,14 +12,17 @@ struct sockaddr_in{
 
 SOCK_STREAM = TCP
 */
-int direccionValida(char * direccion);
-int puertoValido(int puerto);
-int mensajeValido(char * msj);
-static int obtenerDireccionLocal(SOCKET skt, char *ipOut, size_t ipCap, int *portOut);
-static int obtenerHoraMinutoSegundo(char *buf, size_t tam);
-static void imprimirEnLineaAnterior(const char *sufijo);
+static SOCKET iniciarCliente(int puerto, char* direccion);
+static int direccionValida(char * direccion);
+static int puertoValido(int puerto);
+static int mensajeValido(char * msj);
+static int enviarMensaje(char *msj, SOCKET skt, char* nombre);
+static int recibirMensaje(SOCKET skt, char* msjOut);
+static void limpiarSesion(SOCKET skt);
+static void *recibirYMostrar(void*arg);
+int usarCliente(int puerto, char* ipServer, char* nombre);
 //enviar puerto donde trabaja y direccion del servidor
-SOCKET iniciarCliente(int puerto, char* direccion)
+static SOCKET iniciarCliente(int puerto, char* direccion)
 {
     WSADATA wsa; //estructura que almacena datos sobre la implementacion de winsock
     struct sockaddr_in server; //direccion del server
@@ -65,7 +70,7 @@ SOCKET iniciarCliente(int puerto, char* direccion)
 
     return skt;
 }
-int direccionValida(char * direccion) //TODO
+static int direccionValida(char * direccion)
 {
     struct in_addr addr;
     if (direccion == NULL || direccion[0] == '\0')
@@ -79,7 +84,7 @@ int direccionValida(char * direccion) //TODO
     }
     return 1;
 }
-int puertoValido(int puerto)
+static int puertoValido(int puerto)
 {
     if (puerto < 1 || puerto > 65535)
     {
@@ -87,7 +92,7 @@ int puertoValido(int puerto)
     }
     return 1;
 }
-int mensajeValido(char * msj)
+static int mensajeValido(char * msj)
 {
     size_t len = 0;
 
@@ -108,171 +113,116 @@ int mensajeValido(char * msj)
     }
     return 1;
 }
-int enviarMensaje(char *msj, SOCKET skt)
+static int enviarMensaje(char *msj, SOCKET skt, char* nombre)
 {
-    char miIp[50];
-    char horaStr[16];
     char msjFinal[MAX_TAM_MSJ];
-    int miPuerto = 0;
 
     if(!mensajeValido(msj) || skt == INVALID_SOCKET)
     {
         printf("Mensaje invalido, no se puede enviar\n");
         return ERROR;
     }
-
-    if(!obtenerDireccionLocal(skt, miIp, sizeof(miIp), &miPuerto))
-    {
-        snprintf(miIp, sizeof(miIp), "IP-local-desconocida");
-    }
-
-    if(!obtenerHoraMinutoSegundo(horaStr, sizeof(horaStr)))
-    {
-        snprintf(horaStr, sizeof(horaStr), "??:??:??");
-    }
-
-    int escritos = snprintf(msjFinal, sizeof(msjFinal), "[%s][%s] %s", miIp, horaStr, msj);
+    //agregar nombre al mensaje
+    int escritos = snprintf(msjFinal, sizeof(msjFinal), "[%s] %s", nombre, msj);
     if (escritos < 0 || (size_t)escritos >= sizeof(msjFinal))
     {
         printf("Mensaje demasiado largo para formatear\n");
         return ERROR;
     }
 
-    if (send(skt, msjFinal, (int)strlen(msjFinal), 0) == SOCKET_ERROR)
+    if (send(skt, msjFinal, escritos, 0) == SOCKET_ERROR)
     {
         printf("Error al enviar mensaje\n");
         return ERROR;
     }
-
-    imprimirEnLineaAnterior(" [enviado]");
     return EXITO;
 }
-void recibirMensaje(SOCKET skt, char* msjOut)
+static int recibirMensaje(SOCKET skt, char* msjOut)
 {
     char mensaje[MAX_TAM_MSJ];
     int recv_size;
     //printf("Esperando respuesta entrante...\n");
 	if((recv_size = recv(skt, mensaje, MAX_TAM_MSJ - 1, 0)) == SOCKET_ERROR)
     {
-        printf("Recepcion fallida\n");
-        return;
+        printf(RED "Recepcion fallida\n");
+        return 0;
     }
 
     mensaje[recv_size] = '\0'; //poner \0 por si corto el mensaje
 	//printf("%s", mensaje);
 	strncpy(msjOut, mensaje, MAX_TAM_MSJ);
+	return 1;
 }
 
-void limpiarSesion(SOCKET skt)
+static void limpiarSesion(SOCKET skt)
 {
-    closesocket(skt);
+    if (skt != INVALID_SOCKET && skt != (SOCKET)NULL)
+    {
+        shutdown(skt, SD_BOTH); //shutdown desactiva el enviar o recibir, por ende mata el recv del hilo de recibir y lo desbloquea con error
+        closesocket(skt);
+    }
 	WSACleanup();
 }
 
-//dios bendiga stack overflow por estas 2 de aca abajo
-static int obtenerDireccionLocal(SOCKET skt, char *ipOut, size_t ipCap, int *puertoOut)
+
+static void *recibirYMostrar(void*arg)
 {
-    struct sockaddr_in addr;
-    int len = sizeof(addr);
-
-    if (skt == INVALID_SOCKET || ipOut == NULL || ipCap < INET_ADDRSTRLEN)
+    char msj[MAX_TAM_MSJ];
+    while(1)
     {
-        return 0;
-    }
-
-    if (getsockname(skt, (struct sockaddr *)&addr, &len) == SOCKET_ERROR)
-    {
-        return 0;
-    }
-
-    if (addr.sin_family != AF_INET)
-    {
-        return 0;
-    }
-
-    if (inet_ntop(AF_INET, &addr.sin_addr, ipOut, (DWORD)ipCap) == NULL)
-    {
-        return 0;
-    }
-
-    if (puertoOut != NULL)
-    {
-        *puertoOut = ntohs(addr.sin_port);
-    }
-
-    return 1;
-}
-
-static int obtenerHoraMinutoSegundo(char *buf, size_t tam)
-{
-    time_t ahora; //genera hora de ahora pero con todo junto hora, min, seg, etc
-    struct tm *infoLocal; //struct con todo x separado
-
-    if (buf == NULL || tam < 9)
-    {
-        return 0;
-    }
-
-    ahora = time(NULL); //tiempo como segundos desde nosecuando
-    if (ahora == (time_t)-1) //si ahora fallo
-    {
-        return 0;
-    }
-
-    infoLocal = localtime(&ahora);
-    if (infoLocal == NULL)
-    {
-        return 0;
-    }
-
-    return strftime(buf, tam, "%H:%M:%S", infoLocal) > 0;
-}
-
-
-//esta de aca abajo la hizo 100 gpt
-static void imprimirEnLineaAnterior(const char *sufijo)
-{
-    HANDLE hOut = GetStdHandle(STD_OUTPUT_HANDLE);
-    CONSOLE_SCREEN_BUFFER_INFO info;
-
-    if (hOut == INVALID_HANDLE_VALUE || !GetConsoleScreenBufferInfo(hOut, &info))
-    {
-        printf("%s\n", sufijo);
-        return;
-    }
-
-    COORD pos = info.dwCursorPosition;
-    if (pos.Y > 0)
-    {
-        pos.Y -= 1; /* subir a la linea donde hiciste Enter */
-        /* Si tu mensaje ocupo mas de una linea de ancho, ajusta pos.Y segun el largo */
-        pos.X = info.dwSize.X - 1;
-        /* Buscar el ultimo caracter no vacio en esa fila */
-        DWORD leidos = 0;
-        char linea[512];
-        int maxCols = (info.dwSize.X < 512) ? info.dwSize.X : 512;
-        COORD inicioFila = {0, pos.Y};
-        if (ReadConsoleOutputCharacterA(hOut, linea, maxCols, inicioFila, &leidos))
+        //por ahora solo printf, corregir race condition mas tarde
+        if(!recibirMensaje(*(SOCKET*)arg, msj))
         {
-            int x = (int)leidos - 1;
-            while (x >= 0 && (linea[x] == ' ' || linea[x] == '\0'))
-            {
-                x--;
-            }
-            pos.X = (SHORT)(x + 1);
+            printf(RED "finalizo la conexion con el servidor\n" RESET);
+            break;
         }
-        SetConsoleCursorPosition(hOut, pos);
+        printf("%s\n", msj);
     }
-
-    printf("%s\n", sufijo);
+    return NULL;
 }
 
 
+int usarCliente(int puerto, char* ipServer, char* nombre)
+{
+    pthread_t id;
+    char mensaje[MAX_TAM_MSJ];
+    SOCKET skt = iniciarCliente(puerto, ipServer);
+    if (skt == INVALID_SOCKET || skt == (SOCKET)NULL)
+    {
+        printf("No se pudo iniciar el cliente.\n");
+        limpiarSesion(skt);
+        return ERROR;
+    }
+    printf(GREEN "conexion exitosa, entrando a chat en servidor: %s usando nombre: %s\n" RESET "use /quit para salir\n", ipServer, nombre);
 
+    //crear thread para recibir mensajes
+    if (pthread_create(&id, NULL, recibirYMostrar, &skt) != 0) //recibe: variable para almacenar el id, atributos(null es default), funcion a ejecutar y un puntero a algo que recibe como argumento
+    {
+        perror("pthread_create");
+        return ERROR;
+    }
 
-
-
-
+    //entrar en este thread a hacer el loop para que el usuario escriba
+    do
+    {
+        //por ahora es solo un fgets, hay que ver mas adelante cuando arregle la race condition
+        //-70 por el nombre y otras cosas
+        fgets(mensaje, MAX_TAM_MSJ - 70, stdin);
+        mensaje[strcspn(mensaje, "\r\n")] = '\0';
+        if(strcmp(mensaje, "/quit") == 0)
+        {
+            enviarMensaje("se ha desconectado de la sala", skt, nombre);
+            break;
+        }
+        else
+        {
+            enviarMensaje(mensaje, skt, nombre);
+        }
+    }while(1);
+    limpiarSesion(skt);
+    pthread_join(id, NULL);
+    return EXITO;
+}
 
 
 
