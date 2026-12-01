@@ -6,7 +6,7 @@ static int es_cadena_vacia(const char *str);
 static int solicitar_nombre(char *destino, size_t tam_destino);
 static int solicitar_ipv4(char *destino, size_t tam_destino);
 static int solicitar_puerto(int *puerto_salida);
-
+static void descartar_resto_linea(void);
 void mostrarMenu()
 {
     printf("\n====================================\n");
@@ -24,11 +24,11 @@ ConexionCliente pedirDatosCliente()
     ConexionCliente cfg;
     printf("\n[+] Configuracion de Sahur Servers - Modo CLIENTE\n");
     printf("---------------------------------------------------\n");
-    fflush(stdin);
+    descartar_resto_linea();
     solicitar_nombre(cfg.nombre, sizeof(cfg.nombre));
-    fflush(stdin);
+    descartar_resto_linea();
     solicitar_ipv4(cfg.ip, sizeof(cfg.ip));
-    fflush(stdin);
+    descartar_resto_linea();
     solicitar_puerto(&cfg.puerto);
     return cfg;
 }
@@ -43,7 +43,7 @@ static void eliminar_salto_linea(char *str, int descarta_exceso)
     else if(descarta_exceso)
     {
         // Si no hubo '\n', la entrada superó el tamaño del buffer
-        fflush(stdin);
+        descartar_resto_linea();
     }
 }
 static int es_cadena_vacia(const char *str)
@@ -63,6 +63,7 @@ static int solicitar_nombre(char *destino, size_t tam_destino)
 
     while (1)
     {
+        descartar_resto_linea();
         printf("Ingrese su nombre (max. %d caracteres): ", MAX_NOMBRE);
         if (fgets(temp, sizeof(temp), stdin) == NULL)
         {
@@ -123,6 +124,7 @@ static int solicitar_puerto(int *puerto_salida)
 
     while (1)
     {
+        descartar_resto_linea();
         printf("Ingrese el puerto (1 - 65535): ");
         if (fgets(entrada, sizeof(entrada), stdin) == NULL)
         {
@@ -167,12 +169,18 @@ int pedirDatosServer()
     int puerto;
     printf("\n[+] Configuracion de Sahur Servers - Modo SERVIDOR\n");
     printf("----------------------------------------------------\n");
-    fflush(stdin);
+    descartar_resto_linea();
     solicitar_puerto(&puerto);
     return puerto;
 }
 
-
+static void descartar_resto_linea(void)
+{
+    int c;
+    while ((c = getchar()) != '\n' && c != EOF)
+    {
+    }
+}
 
 
 

@@ -18,7 +18,7 @@ int main(int argc, char** argv)
         if(scanf("%d", &opcion) != 1)
         {
             printf("\n[!] Entrada invalida. Por favor ingrese un numero.\n");
-            fflush(stdin);
+            descartar_resto_linea();
             continue;
         }
         switch (opcion)
@@ -48,14 +48,20 @@ int main(int argc, char** argv)
 
         default:
             printf("\n[!] Opcion no valida. Intente de nuevo.\n");
-            fflush(stdin);
+            descartar_resto_linea();
             system("pause");
         }
     }while(opcion != 0);
     return 1;
 }
 
-
+static void descartar_resto_linea(void)
+{
+    int c;
+    while ((c = getchar()) != '\n' && c != EOF)
+    {
+    }
+}
 
 
 
