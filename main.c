@@ -8,6 +8,7 @@
 #include "cliente.h"
 #include "server.h"
 #include "consola.h"
+static void descartar_resto_linea(void);
 int main(int argc, char** argv)
 {
     int opcion = 0;
