@@ -61,7 +61,6 @@ static int solicitar_nombre(char *destino, size_t tam_destino)
     while (1)
     {
         printf("Ingrese su nombre (max. %d caracteres): ", MAX_NOMBRE);
-        descartar_resto_linea();
         if (fgets(temp, sizeof(temp), stdin) == NULL)
         {
             return -1;
@@ -96,7 +95,6 @@ static int solicitar_ipv4(char *destino, size_t tam_destino)
     while (1)
     {
         printf("Ingrese la direccion IPv4 del servidor: ");
-        descartar_resto_linea();
         if (fgets(entrada, sizeof(entrada), stdin) == NULL)
         {
             return -1;
@@ -124,7 +122,6 @@ static int solicitar_puerto(int *puerto_salida)
     {
 
         printf("Ingrese el puerto (1 - 65535): ");
-        descartar_resto_linea();
         if (fgets(entrada, sizeof(entrada), stdin) == NULL)
         {
             return -1;

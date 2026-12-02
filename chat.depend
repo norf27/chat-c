@@ -1,5 +1,5 @@
 # depslib dependency file v1.0
-1796154089 source:c:\users\niorf\desktop\chat\chat\main.c
+1796157915 source:c:\users\niorf\desktop\chat\chat\main.c
 	<winsock2.h>
 	<windows.h>
 	<ws2tcpip.h>
@@ -11,13 +11,14 @@
 	"server.h"
 	"consola.h"
 
-1796155013 c:\users\niorf\desktop\chat\chat\cliente.h
+1796171859 c:\users\niorf\desktop\chat\chat\cliente.h
 	<winsock2.h>
 	<windows.h>
 	<ws2tcpip.h>
 	<stdio.h>
 	<stdlib.h>
 	<pthread.h>
+	<stdbool.h>
 
 1796155018 c:\users\niorf\desktop\chat\chat\server.h
 	<winsock2.h>
@@ -30,10 +31,10 @@
 1796154983 source:c:\users\niorf\desktop\chat\chat\server.c
 	"server.h"
 
-1796155419 source:c:\users\niorf\desktop\chat\chat\cliente.c
+1796171985 source:c:\users\niorf\desktop\chat\chat\cliente.c
 	"cliente.h"
 
-1796157085 source:c:\users\niorf\desktop\chat\chat\consola.c
+1796157980 source:c:\users\niorf\desktop\chat\chat\consola.c
 	"consola.h"
 
 1796152461 c:\users\niorf\desktop\chat\chat\consola.h

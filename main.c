@@ -22,6 +22,7 @@ int main(int argc, char** argv)
             descartar_resto_linea();
             continue;
         }
+        descartar_resto_linea();
         switch (opcion)
         {
         case 1:

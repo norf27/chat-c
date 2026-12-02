@@ -12,6 +12,18 @@ struct sockaddr_in{
 
 SOCK_STREAM = TCP
 */
+//struct para controlar el imprimir si el usuario esta escribiendo
+typedef struct {
+    pthread_mutex_t mtx; //mutex para no pisarse (aunque sea 1 segundo puede pasar sino)
+    const char *prompt; //Cosa al principio de la consola
+    const char *borrador_actual; //lo que se esta escribiendo antes de apretar enter
+    volatile bool debe_redibujar; //para saber si tiene que dibujar de vuelta
+} EstadoConsola;
+
+typedef struct { //struct para poder pasarle al thread 2 argumentos a traves de uno
+    SOCKET skt;
+    EstadoConsola *ec;
+} ArgsReceptor;
 static SOCKET iniciarCliente(int puerto, char* direccion);
 static int direccionValida(char * direccion);
 static int puertoValido(int puerto);
@@ -20,6 +32,8 @@ static int enviarMensaje(char *msj, SOCKET skt, char* nombre);
 static int recibirMensaje(SOCKET skt, char* msjOut);
 static void limpiarSesion(SOCKET skt);
 static void *recibirYMostrar(void*arg);
+static void imprimirSobreLinea(EstadoConsola *ec, const char *texto);
+static int leerLineaEditable(char *buf, size_t tam, const char *prompt, volatile bool *debe_redibujar);
 int usarCliente(int puerto, char* ipServer, char* nombre);
 //enviar puerto donde trabaja y direccion del servidor
 static SOCKET iniciarCliente(int puerto, char* direccion)
@@ -167,26 +181,37 @@ static void limpiarSesion(SOCKET skt)
 
 static void *recibirYMostrar(void*arg)
 {
+    ArgsReceptor *args = (ArgsReceptor *)arg; //para recibir 2 argumentos a traves de uno
     char msj[MAX_TAM_MSJ];
     while(1)
     {
-        //por ahora solo printf, corregir race condition mas tarde
-        if(!recibirMensaje(*(SOCKET*)arg, msj))
+        if(!recibirMensaje(args->skt, msj))
         {
-            printf(RED "finalizo la conexion con el servidor\n" RESET);
+            imprimirSobreLinea(args->ec, RED "finalizo la conexion con el servidor" RESET);
             break;
         }
-        printf("%s\n", msj);
+        imprimirSobreLinea(args->ec, msj);
     }
     return NULL;
 }
-
 
 int usarCliente(int puerto, char* ipServer, char* nombre)
 {
     pthread_t id;
     char mensaje[MAX_TAM_MSJ];
+
     SOCKET skt = iniciarCliente(puerto, ipServer);
+    //a partir de aca empiezan vars para el control de la cosola
+    char borrador[MAX_TAM_MSJ - 70] = {0}; //lo que se estaba escribiendo se va almacenar aca
+    EstadoConsola ec;
+    pthread_mutex_init(&ec.mtx, NULL); //crear mutex
+    ec.prompt = "> "; //poner el prompt elegido
+    ec.borrador_actual = borrador; //el borrador asignado a la struct
+    ec.debe_redibujar = true; //si debe poner de vuelta la linea que estaba escribiendo el usuario
+    ArgsReceptor args; //para mandar al thread recibidor 2 cosas como una sola, el socket y el estado de consola para escribir
+    args.skt = skt;
+    args.ec = &ec;
+    //fin variables para consola
     if (skt == INVALID_SOCKET || skt == (SOCKET)NULL)
     {
         printf("No se pudo iniciar el cliente.\n");
@@ -196,36 +221,199 @@ int usarCliente(int puerto, char* ipServer, char* nombre)
     printf(GREEN "conexion exitosa, entrando a chat en servidor: %s usando nombre: %s\n" RESET "use /quit para salir\n", ipServer, nombre);
 
     //crear thread para recibir mensajes
-    if (pthread_create(&id, NULL, recibirYMostrar, &skt) != 0) //recibe: variable para almacenar el id, atributos(null es default), funcion a ejecutar y un puntero a algo que recibe como argumento
+    if (pthread_create(&id, NULL, recibirYMostrar, &args) != 0) //recibe: variable para almacenar el id, atributos(null es default), funcion a ejecutar y un puntero a algo que recibe como argumento
     {
-        perror("pthread_create");
+        //perror("pthread_create");
+        pthread_mutex_destroy(&ec.mtx); //borrar el mutex si falla el hilo
+        limpiarSesion(skt);
         return ERROR;
     }
 
     //entrar en este thread a hacer el loop para que el usuario escriba
     do
     {
-        //por ahora es solo un fgets, hay que ver mas adelante cuando arregle la race condition
-        //-70 por el nombre y otras cosas
-        fgets(mensaje, MAX_TAM_MSJ - 70, stdin);
-        mensaje[strcspn(mensaje, "\r\n")] = '\0';
-        if(strcmp(mensaje, "/quit") == 0)
+
+
+        int estado = leerLineaEditable(borrador, sizeof(borrador), ec.prompt, &ec.debe_redibujar);
+        //1 = el usuario apreto enter
+        //0 = se corto para imprimir otra cosa
+        if (estado == 1)
         {
-            enviarMensaje("se ha desconectado de la sala", skt, nombre);
-            break;
-        }
-        else
-        {
+            //si el usuario quiere imprimir poner en mensaje lo que el usuario quiere mandar
+            snprintf(mensaje, sizeof(mensaje), "%s", borrador);
+            if (strcmp(borrador, "/quit") == 0)
+            {
+                enviarMensaje("se ha desconectado de la sala", skt, nombre);
+                borrador[0] = '\0';
+                break;
+            }
             enviarMensaje(mensaje, skt, nombre);
+            borrador[0] = '\0'; //limpiar borrador
         }
+        Sleep(15); //sleep para que no se vuelva loco
     }while(1);
     limpiarSesion(skt);
-    pthread_join(id, NULL);
+    pthread_join(id, NULL); //esperar a que termine el hilo que recibe (va a tirar error el recv rapido pq le hicimos un shutdown)
+    pthread_mutex_destroy(&ec.mtx); //matar el mutex
     return EXITO;
 }
+//basicamente si llamas a imprimirSobreLinea es un imprimir pero protegiendo lo que escribe el usuario
+//necesita algun lugar donde guardar lo que estaba escribiendo y un mutex
+//aca abajo funciones de gpt, no me voy a poner a entender como funciona la consola
+/*
+ * Lee una linea tecla a tecla sin bloquear eternamente en Enter.
+ * - buf: arreglo donde se guarda lo escrito hasta el momento (y al final la linea completa).
+ * - tam: tamano maximo de buf (incluyendo '\0').
+ * - prompt: texto que se muestra al inicio de la linea (ej. "> ").
+ * - debe_redibujar: puntero a flag (ej. seteado a true por otro hilo cuando imprime un mensaje).
+ *
+ * Retorna:
+ *   1 -> el usuario presiono Enter (linea lista en buf)
+ *   0 -> no se completo aun (se puede volver a llamar conservando buf)
+ *  -1 -> error de consola
+ */
+static int leerLineaEditable(char *buf, size_t tam, const char *prompt, volatile bool *debe_redibujar)
+{
+    HANDLE hIn = GetStdHandle(STD_INPUT_HANDLE);
+    if (hIn == INVALID_HANDLE_VALUE || buf == NULL || tam < 2)
+    {
+        return -1;
+    }
 
+    static size_t len = 0;
+    static size_t ultima_impresion_len = 0;
+    static bool inicializado = false;
 
+    if (!inicializado)
+    {
+        len = strlen(buf);
+        if (len >= tam)
+        {
+            len = tam - 1;
+            buf[len] = '\0';
+        }
+        ultima_impresion_len = 0;
+        inicializado = true;
+    }
 
+    if (debe_redibujar != NULL && *debe_redibujar)
+    {
+        *debe_redibujar = false;
+        ultima_impresion_len = 0; // fuerza redibujar el prompt + lo que ya escribio
+    }
 
+    if (ultima_impresion_len == 0)
+    {
+        printf("\r%s%s", prompt ? prompt : "", buf);
+        fflush(stdout);
+        ultima_impresion_len = len;
+    }
+
+    DWORD eventos_disponibles = 0;
+    if (!GetNumberOfConsoleInputEvents(hIn, &eventos_disponibles) || eventos_disponibles == 0)
+    {
+        return 0;
+    }
+
+    INPUT_RECORD rec;
+    DWORD leidos = 0;
+
+    while (GetNumberOfConsoleInputEvents(hIn, &eventos_disponibles) && eventos_disponibles > 0)
+    {
+        if (!ReadConsoleInput(hIn, &rec, 1, &leidos) || leidos == 0)
+        {
+            return -1;
+        }
+
+        if (rec.EventType == KEY_EVENT && rec.Event.KeyEvent.bKeyDown)
+        {
+            WORD vk = rec.Event.KeyEvent.wVirtualKeyCode;
+            char ch = rec.Event.KeyEvent.uChar.AsciiChar;
+
+            if (vk == VK_RETURN)
+            {
+                buf[len] = '\0';
+                printf("\n");
+                fflush(stdout);
+                len = 0;
+                ultima_impresion_len = 0;
+                inicializado = false;
+                return 1;
+            }
+            else if (vk == VK_BACK)
+            {
+                if (len > 0)
+                {
+                    len--;
+                    buf[len] = '\0';
+                }
+            }
+            else if ((unsigned char)ch >= 32 && (unsigned char)ch != 127)
+            {
+                if (len + 1 < tam)
+                {
+                    buf[len++] = ch;
+                    buf[len] = '\0';
+                }
+            }
+
+            // Redibuja la linea actual y limpia caracteres sobrantes si se borro
+            size_t prompt_len = prompt ? strlen(prompt) : 0;
+            size_t total_anterior = prompt_len + ultima_impresion_len;
+            size_t total_actual = prompt_len + len;
+
+            printf("\r%s%s", prompt ? prompt : "", buf);
+            if (total_anterior > total_actual)
+            {
+                size_t diff = total_anterior - total_actual;
+                for (size_t i = 0; i < diff; i++)
+                {
+                    putchar(' ');
+                }
+                // Vuelve al final del texto actual
+                printf("\r%s%s", prompt ? prompt : "", buf);
+            }
+            fflush(stdout);
+            ultima_impresion_len = len;
+        }
+    }
+
+    return 0;
+}
+
+/*
+ * Llama a esta funcion desde cualquier otra funcion o hilo
+ * para imprimir un mensaje sin romper la linea que el usuario esta escribiendo.
+ */
+static void imprimirSobreLinea(EstadoConsola *ec, const char *texto)
+{
+    if (ec == NULL || texto == NULL)
+    {
+        return;
+    }
+
+    pthread_mutex_lock(&ec->mtx);
+
+    size_t p_len = ec->prompt ? strlen(ec->prompt) : 0;
+    size_t b_len = ec->borrador_actual ? strlen(ec->borrador_actual) : 0;
+    size_t ancho_linea = p_len + b_len;
+
+    // 1. Limpia la linea donde esta el borrador actual
+    putchar('\r');
+    for (size_t i = 0; i < ancho_linea; i++)
+    {
+        putchar(' ');
+    }
+    putchar('\r');
+
+    // 2. Imprime el mensaje entrante / aviso en su propia linea
+    printf("%s\n", texto);
+
+    // 3. Avisa al lector de teclado que debe volver a dibujar prompt + borrador
+    ec->debe_redibujar = true;
+
+    fflush(stdout);
+    pthread_mutex_unlock(&ec->mtx);
+}
 
 
