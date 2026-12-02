@@ -1,0 +1,22 @@
+WSADATA wsa; es una estructura que almacena datos sobre la implementacion de winsock
+WSAStartup(MAKEWORD(2, 2), &wsa); //marcar version 2.2
+SOCKET skt; //estructura que guarda el socket en si, se va a usar para el send y recv
+skt = socket(AF_INET, SOCK_STREAM, 0); //primer param muestra que es familia de direcciones ipv4, segundo q es con tcp, tercero es para especificar un protocolo, con 0 elige el default
+struct sockaddr_in server; //estructura que guarda una direccion
+struct sockaddr_in{
+	short int sin_family; 			//familia de direcciones. AF_INET
+	unsigned short int sin_port; 		//numero de puerto
+	struct in_addr sin_addr;		//estructura que indica la direccion IP
+	unsigned char sin_zero[8];		//padding
+}
+htons() convierte de little endian a bigendian
+closesocket(skt); cierra el socket
+WSACleanup(); no se bien que hace pero limpia el wsa sin que se lo mandes¿
+inet_pton(AF_INET, direccion, &server.sin_addr); toma el tipo de direccion, la direccion en string y la da por el ultimo parametro como representacion binaria
+connect(skt, (struct sockaddr *)&server, sizeof(server); conecta el socket con una direccion, necesita el socket en si, la direccion y el tamaño de la direccion. Se usa desde el cliente
+send(skt, msjFinal, escritos, 0); //socket a usar, mensaje a enviar (se pueden mandar datos en binario), tamaño de el mensaje y flags (0 es nada/default). no termino de entender cuando es bloqueante y cuando no, fijarse
+recv(skt, mensaje, MAX_TAM_MSJ - 1, 0) //recv que por defecto es bloqueante, retorna el tam recibido
+bind(servidor, (struct sockaddr*)&server, sizeof(server); //asignar una direccion ip y puerto a un socket. socket, direccion, tam de la dire
+listen(servidor, MAX_CLIENTES) //marca el socket del primer param como pasivo (que puede empezar a recibir conexiones) y marca la cantidad maxima simultanea de clientes en fila pidiendo un accept, no la cantidad maxima conectado a la vez
+ioctlsocket(skt, FIONBIO, &modo); //al socket le cambia la configuracion. socket, configuracion (https://learn.microsoft.com/en-us/windows/win32/winsock/winsock-ioctls) para mas detalles, en este caso le saca lo bloqueante y modo dice si activar o desactivar lo que sea
+accept(servidor, (struct sockaddr*)&cliente, &longitud_cliente); //acepta una conexion nueva por el socket y asigna los datos de la direccion lo que se mande x segundo parametro, el tercero es el tam

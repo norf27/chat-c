@@ -20,15 +20,16 @@
 	<pthread.h>
 	<stdbool.h>
 
-1796155018 c:\users\niorf\desktop\chat\chat\server.h
+1796252981 c:\users\niorf\desktop\chat\chat\server.h
 	<winsock2.h>
 	<windows.h>
 	<ws2tcpip.h>
 	<stdio.h>
 	<stdlib.h>
 	<time.h>
+	"vectorDinamico.h"
 
-1796154983 source:c:\users\niorf\desktop\chat\chat\server.c
+1796254016 source:c:\users\niorf\desktop\chat\chat\server.c
 	"server.h"
 
 1796171985 source:c:\users\niorf\desktop\chat\chat\cliente.c
@@ -45,4 +46,12 @@
 	<errno.h>
 	<winsock2.h>
 	<ws2tcpip.h>
+
+1796244243 c:\users\niorf\desktop\chat\chat\vectordinamico.h
+	<stdio.h>
+	<stdlib.h>
+	<string.h>
+
+1796244269 source:c:\users\niorf\desktop\chat\chat\vectordinamico.c
+	"vectorDinamico.h"
 

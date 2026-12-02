@@ -1,0 +1,33 @@
+struct pollfd; //tiene 1 cosa a mirar
+struct pollfd {
+    int   fd;      // que vigilar, para nosotros es el SOCKET
+    short events;  // que quiero que pase, como recibir un msj. POLLIN = hay datos para leer o hay una conexion nueva. POLLOUT = puedo escribir sin trabajarme (hay espacio en el buffer del socket)
+    short revents; // salida, lo llena el sistema al ocurrir algo 
+};
+
+se trabaja con un array de pollfd, ese arreglo lo controla poll() que es bloqueante y solo llama si ocurrio algo
+cuando vuelve poll da en un int cuantos del array tuvieron eventos
+poll(array, cantidad en array, tiempo de timeout) -1 es infinito
+
+events funciona como una mascara a nivel de bits, imaginemos que es 1 byte, si leer si me llega algo es 00000001 y ver si escribo algo es 10000000, si le pongo 10000001 va a vigilar las 2 y pondra en revents lo que pasa
+por eso hay que revisar revents con un and logico, ya que puede poner 1 o mas cosas de una
+
+//en windows
+typedef struct pollfd {
+    SOCKET fd;      //socket a vigilar
+    SHORT  events;  //igual que arriba, que se quiere mirar
+    SHORT  revents; //salida
+} WSAPOLLFD, *PWSAPOLLFD, *LPWSAPOLLFD;
+
+WSAPoll(array de WSAPOLLFD, tam del array, tiempo hasta timeout);
+
+//eventos
+POLLRDNORM = datos para leer (en socket del server es que alguien quiere conectarse)
+POLLRDBAND = datos de prioridad (no se que significa)
+POLLIN = POLLRDNORM | POLLRDBAND
+POLLOUT = se puede escribir sin bloquearse
+POLLERR = error en el socket
+
+//salida en revents
+POLLHUP = se corto la conexion
+POLLNVAL = socket invalido
