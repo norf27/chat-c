@@ -24,7 +24,6 @@ ConexionCliente pedirDatosCliente()
     ConexionCliente cfg;
     printf("\n[+] Configuracion de Sahur Servers - Modo CLIENTE\n");
     printf("---------------------------------------------------\n");
-    solicitar_nombre(cfg.nombre, sizeof(cfg.nombre));
     solicitar_ipv4(cfg.ip, sizeof(cfg.ip));
     solicitar_puerto(&cfg.puerto);
     return cfg;
@@ -54,38 +53,7 @@ static int es_cadena_vacia(const char *str)
     }
     return 1;
 }
-static int solicitar_nombre(char *destino, size_t tam_destino)
-{
-    char temp[256];
 
-    while (1)
-    {
-        printf("Ingrese su nombre (max. %d caracteres): ", MAX_NOMBRE);
-        if (fgets(temp, sizeof(temp), stdin) == NULL)
-        {
-            return -1;
-        }
-
-        // Si no hay '\n', el usuario escribió más de lo que cabe en temp
-        eliminar_salto_linea(temp, 1);
-
-        size_t len = strlen(temp);
-        if (len == 0 || es_cadena_vacia(temp))
-        {
-            printf("[!] El nombre no puede estar vacio.\n");
-            continue;
-        }
-
-        if (len > MAX_NOMBRE)
-        {
-            printf("[!] El nombre excede el maximo de %d caracteres (ingreso %lu). Intente de nuevo.\n", MAX_NOMBRE, (unsigned long)len);
-            continue;
-        }
-
-        snprintf(destino, tam_destino, "%s", temp);
-        return 0;
-    }
-}
 
 static int solicitar_ipv4(char *destino, size_t tam_destino)
 {

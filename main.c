@@ -29,7 +29,7 @@ int main(int argc, char** argv)
         {
             ConexionCliente cl = pedirDatosCliente();
             system("cls");
-            usarCliente(cl.puerto, cl.ip, cl.nombre);
+            usarCliente(cl.puerto, cl.ip);
             opcion = 0;
             break;
         }

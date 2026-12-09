@@ -3,28 +3,42 @@
 #define GREEN   "\033[32m"
 #define RESET   "\033[0m"
 #define MENSAJE_INVALIDO 2
+#define MAX_NOMBRE 32
 typedef struct
 {
     char nombre[33];
     char ip[16];
 }Cliente; //para el algun momento mostrar los clientes o poder seguirlos un poco mejor
-int serverCorriendo;
-static int mensajeValido(char * msj);
+
+typedef struct
+{
+    SOCKET sktServer; //para saber donde escuchar por clientes
+    SOCKET sktInterrumpir; //para saber desde donde disparar la interrupcion para el otro hilo
+    ArrayDinamico* listaSockets; //si esta en esto 2 arrays es pq paso la sala de espera
+    ArrayDinamico* clientes;
+}DatosSalaEspera;
+static int mensajeValido(const char * msj);
 static int puertoValido(int puerto);
 static int obtenerHoraMinutoSegundo(char *buf, size_t tam);
-static int resolverMensaje(SOCKET mensajero, ArrayDinamico* listaSockets);
-static void enviarAlResto(SOCKET mensajero, const char * msj, ArrayDinamico * listaSockets);
+static int resolverMensaje(SOCKET mensajero, ArrayDinamico* listaSockets, ArrayDinamico* clientes);
+static void enviarAlResto(SOCKET mensajero, const char * msj, ArrayDinamico * listaSockets, ArrayDinamico * clientes);
 static void limpiar(ArrayDinamico * listaSockets);
 static void sacarNombre(const char * src, char * out);
-static int procesarComando(SOCKET mensajero, const char * msj, ArrayDinamico * listaSockets);
+static int procesarComando(SOCKET mensajero, const char * msj, ArrayDinamico * listaSockets, ArrayDinamico* clientes);
+static void salaEspera(void * arg);
+static void limpiarTodo(ArrayDinamico * clientes, ArrayDinamico * listaSockets, ArrayDinamico * espera, ArrayDinamico * clientesEspera);
+int obtenerIpV4String(const struct sockaddr *addr, char *ipBuf, size_t tamBuf);
+static int validarConexion(SOCKET emisor, char * nombre);
 
-volatile int finalizarEjecucion = 0; //si es 1 es que llamaron cortar todo
+
+
+pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER; //lock porque va a haber 2 threads, 1 de sala de espera y 1  de reenvio de mensajes, los 2 usan el vector dinamico con la lista de sockets, asi no se chocan
 
 void iniciarServer(int puerto)
 {
     WSADATA wsa;
 	SOCKET servidor; //es donde voy a escuchar
-    struct sockaddr_in server, cliente;
+    struct sockaddr_in server;
 	printf("Inicializando Winsock...");
 	if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0)
     {
@@ -78,43 +92,88 @@ void iniciarServer(int puerto)
         WSACleanup();
         return;
     }
-    WSAPOLLFD pollStruct;
-    pollStruct.fd = servidor;  //socket en el q escucha el server
+    ArrayDinamico clientes;
+    if(!crearVector(&clientes, sizeof(Cliente), 30))
+    {
+        closesocket(servidor);
+        WSACleanup();
+        return;
+    }
+    Cliente padding;
+    strcpy(padding.nombre, "padding");
+    strcpy(padding.ip, "padding");
+    agregarVector(&clientes, &padding); //agregar un relleno pq la pos 0 de listaSockets no es un cliente
+    //crear un socket del server por si otro hilo quiere sacar del poll al hilo del reenvio de mensajes, ej: agregar alguien nuevo desde thread de aceptacion
+    SOCKET interrumpirPoll;
+    if((interrumpirPoll = socket(AF_INET, SOCK_STREAM, 0)) == INVALID_SOCKET)
+    {
+        closesocket(servidor);
+        WSACleanup();
+		printf("Error creando socket auxiliar\n");
+		return;
+	}
+    struct sockaddr_in aux;
+    aux.sin_family = AF_INET;
+    aux.sin_port = htons(puerto);
+    inet_pton(AF_INET, "127.0.0.1", &aux.sin_addr); //q solo escuche local, nada mas
+
+    //conectar nuevo socket al servidor
+    if(connect(interrumpirPoll, (struct sockaddr *)&aux, sizeof(aux)) < 0) //conectar a el otro socket de escucha publico
+    {
+        closesocket(servidor);
+        WSACleanup();
+		printf("Error de conexion del socket auxiliar\n");
+		return;
+	}
+	//aceptar en el servidor
+	struct sockaddr_in cliente;
+	int tam = sizeof(cliente);
+	SOCKET interrumpir = accept(servidor, (struct sockaddr*)&cliente, &tam);
+
+	WSAPOLLFD pollStruct;
+    pollStruct.fd = interrumpir;  //socket en el q escucha el server
     pollStruct.events = POLLRDNORM;//si hay datos para leer
     pollStruct.revents = 0; //inicializo en 0, osea sin salida
     agregarVector(&listaSockets, &pollStruct);
-    //agregar en pos 0 el del servidor
+    //agregar en 0
+
+    pthread_t pSalaEspera;
+    DatosSalaEspera de;
+    de.sktServer = servidor; //en este escucho para aceptar gente nueva
+    de.clientes = &clientes;
+    de.sktInterrumpir = interrumpirPoll; //a este le pego para cortar el poll de rtas
+    de.listaSockets = &listaSockets;
+    //iniciar thread de sala de espera
+    pthread_create(&pSalaEspera, NULL, salaEspera, (void*)&de);
+    //iniciar loop de trabajo de reenvio
     while(1)
     {
+
         //lo actualizo por si realloc cambia la cosa de memoria
         WSAPOLLFD *pfds = (WSAPOLLFD *)listaSockets.info;
         int eventos = WSAPoll(pfds, getSize(&listaSockets), -1); //espera bloqueante infinita
+        pthread_mutex_lock(&lock); //bloqueo para que no se pueda meter la sala de espera aca mientras la uso
         if (eventos == SOCKET_ERROR) //si da -1 es pq hubo un error, que lo muestre
         {
             printf("WSAPoll error: %d\n", WSAGetLastError());
             break;
         }
         if (eventos <= 0)
-            continue;
-        pfds = (WSAPOLLFD *)listaSockets.info; //chanchada pero es mas facil acceder asi solo para leer
-        if(pfds[0].revents & POLLRDNORM) //si hubo algun evento y este es justo del 0 (socket del servidor) y es de tipo pidiendo conexion
         {
-            puts("nuevo cliente");
-            int tam = sizeof(cliente);
-            SOCKET nuevoCliente = accept(servidor, (struct sockaddr*)&cliente, &tam);
-            if(nuevoCliente != INVALID_SOCKET)
-            {
-                WSAPOLLFD nuevo;
-                nuevo.fd = nuevoCliente;
-                nuevo.events = POLLRDNORM;
-                nuevo.revents = 0;
-                agregarVector(&listaSockets, &nuevo);
-            }
+            pthread_mutex_unlock(&lock);
+            continue;
+        }
+        pfds = (WSAPOLLFD *)listaSockets.info; //chanchada pero es mas facil acceder asi solo para leer
+
+        //si hubo algun evento y este es justo del 0 (socket auxiliar) solo queria cortar la espera para que pase algo
+        if(pfds[0].revents & POLLRDNORM)
+        {
+            char basura[30];
+            recv(pfds[0].fd, basura, 30, 0);
             eventos--;
-            pfds = (WSAPOLLFD *)listaSockets.info; //por si realloc movio el bloque
         }
         size_t total = getSize(&listaSockets);
-        size_t i = 1;
+        size_t i = 1; //desde el 1 pq el 0 no es cliente
         while(i < total && eventos > 0) //mientras haya eventos y queden sin revisar
         {
             if (pfds[i].revents != 0)
@@ -125,7 +184,9 @@ void iniciarServer(int puerto)
                     puts("error en socket, cerrando");
                     closesocket(pfds[i].fd);
                     WSAPOLLFD sacado;
+                    Cliente c;
                     sacarPosVector(&listaSockets, i, &sacado);
+                    sacarPosVector(&clientes, i, &c);
                     pfds = (WSAPOLLFD *)listaSockets.info;
                     total = getSize(&listaSockets);
                     continue; //no incrementar i pq el ultimo elemento paso a la posicion i
@@ -134,12 +195,14 @@ void iniciarServer(int puerto)
                 if(pfds[i].revents & POLLRDNORM) //si hay un mensaje
                 {
                     puts("mensaje recibido");
-                    int seguirConectado = resolverMensaje(pfds[i].fd, &listaSockets); //funcion que resuelve si hay que enviar o que hay que hacer
+                    int seguirConectado = resolverMensaje(pfds[i].fd, &listaSockets, &clientes); //funcion que resuelve si hay que enviar o que hay que hacer
                     if(!seguirConectado) //desconexion o error
                     {
                         closesocket(pfds[i].fd);
                         WSAPOLLFD sacado;
+                        Cliente c;
                         sacarPosVector(&listaSockets, i, &sacado);
+                        sacarPosVector(&clientes, i, &c);
                         pfds = (WSAPOLLFD *)listaSockets.info;
                         total = getSize(&listaSockets);
                         continue; //el ultimo elemento ahora esta en i
@@ -148,12 +211,13 @@ void iniciarServer(int puerto)
             }
             i++;
         }
+        pthread_mutex_unlock(&lock); //dejo 1 cacho para q se pueda meter el de aceptar y dps sigo
     }
 
     limpiar(&listaSockets);
 }
 
-static int mensajeValido(char * msj)
+static int mensajeValido(const char * msj)
 {
     size_t len = 0;
 
@@ -225,27 +289,41 @@ static int obtenerHoraMinutoSegundo(char *buf, size_t tam)
     return strftime(buf, tam, "%H:%M:%S", infoLocal) > 0;
 }
 
-static int resolverMensaje(SOCKET mensajero, ArrayDinamico* listaSockets)
+static int resolverMensaje(SOCKET mensajero, ArrayDinamico* listaSockets, ArrayDinamico* clientes)
 {
     char buf[MAX_TAM_MSJ];
     int n = recv(mensajero, buf, MAX_TAM_MSJ - 1, 0);
     if(n<=0)
         return 0;
     buf[n] = '\0';
-    if(!procesarComando(mensajero, buf, listaSockets)) //si no es comando es un mensaje comun
-        enviarAlResto(mensajero, buf, listaSockets);
+    if(!procesarComando(mensajero, buf, listaSockets, clientes)) //si no es comando es un mensaje comun
+        enviarAlResto(mensajero, buf, listaSockets, clientes);
     return 1;
 
 }
-static void enviarAlResto(SOCKET mensajero, const char * msj, ArrayDinamico * listaSockets)
+static void enviarAlResto(SOCKET mensajero, const char * msj, ArrayDinamico * listaSockets, ArrayDinamico * clientes)
 {
     WSAPOLLFD sacado;
-    for(int i = 1; i<getSize(listaSockets);i++) //arranca desde 1 pq el 0 es el servidor propio
+    char msjFinal[MAX_TAM_MSJ];
+    //buscar nombre de forma super ineficiente
+    int i;
+    //encontrar pos en vector de listaSockets
+    WSAPOLLFD tmp;
+    for(i = 0;i<getSize(listaSockets);i++)
+    {
+        leerPosVector(listaSockets, i, &tmp);
+        if(tmp.fd == mensajero)
+            break;
+    }
+    Cliente cli;
+    leerPosVector(clientes, i, &cli);
+    snprintf(msjFinal, MAX_TAM_MSJ -1, "[%s] %s", cli.nombre, msj);
+    for(i = 1; i<getSize(listaSockets);i++) //arranca desde 1 pq el 0 es el servidor propio
     {
         leerPosVector(listaSockets, i, &sacado);
         if(sacado.fd == mensajero) //que no se lo mande a si mismo
             continue;
-        if(enviarMensaje(msj, sacado.fd) == MENSAJE_INVALIDO)
+        if(enviarMensaje(msjFinal, sacado.fd) == MENSAJE_INVALIDO)
         {
             enviarMensaje(RED "[servidor]El mensaje que quisiste enviar tenia un error"RESET, mensajero);
             break; //si es invalido no se lo voy a poder mandara nadie
@@ -264,24 +342,252 @@ static void limpiar(ArrayDinamico * listaSockets)
     }
     //borrar vector
     destruirVector(listaSockets);
-    WSACleanup();
 }
-static void sacarNombre(const char * src, char * out)
+
+static int procesarComando(SOCKET mensajero, const char * msj, ArrayDinamico * listaSockets, ArrayDinamico* clientes)
 {
-    char * inicio = strchr(src, ']') + 2;//1 para salir del ] y otro por el espacio dps
-    strcpy(out, inicio);
-}
-static int procesarComando(SOCKET mensajero, const char * msj, ArrayDinamico * listaSockets)
-{
-    char sinNombre[MAX_TAM_MSJ];
-    sacarNombre(msj, sinNombre);
-    puts(sinNombre);
-    if(strncmp(sinNombre, "/count", 7) == 0) //devolver al que mando el mensaje la cantidad de personas en la sala
+    if(strncmp(msj, "/count", 7) == 0) //devolver al que mando el mensaje la cantidad de personas en la sala
     {
         char rta[MAX_TAM_MSJ];
-        snprintf(rta, MAX_TAM_MSJ, "[Servidor] En la sala hay %d participantes actualmente", getSize(listaSockets)-1); //-1 x el server
+        snprintf(rta, MAX_TAM_MSJ, "[Servidor] En la sala hay %d participantes actualmente", getSize(listaSockets)-2); //-2 x el server y el socket auxiliar
         enviarMensaje(rta, mensajero);
         return 1; //era un comando
     }
+    if(strncmp(msj, "/list", 6) == 0) //devolver al que mando el mensaje las personas en la sala
+    {
+        char rta[MAX_TAM_MSJ] = "";
+        for(int i = 1; i<getSize(clientes); i++)
+        {
+            Cliente c;
+            leerPosVector(clientes, i, &c);
+            strcat(rta, c.nombre);
+            strcat(rta, "\n");
+        }
+        enviarMensaje(rta, mensajero);
+        return 1; //era un comando
+    }
+
     return 0;
 }
+
+static void salaEspera(void * arg)
+{
+    //desempaquetar los datos recibidos por 1 struct
+    DatosSalaEspera* datos = (DatosSalaEspera*)arg;
+    ArrayDinamico* clientes = datos->clientes;
+    ArrayDinamico* listaSockets = datos->listaSockets;
+    SOCKET sktInterrumpir = datos->sktInterrumpir;
+    SOCKET servidor = datos->sktServer;
+    ArrayDinamico espera;
+    if(!crearVector(&espera, sizeof(WSAPOLLFD), 30))
+    {
+        puts(RED "Error al crear sala de espera" RESET);
+        limpiarTodo(clientes, listaSockets, &espera, NULL);
+        exit(1); //cierro todo el programa
+    }
+    ArrayDinamico clientesEspera;
+    if(!crearVector(&clientesEspera, sizeof(Cliente), 30))
+    {
+        puts(RED "Error al crear sala de espera" RESET);
+        limpiarTodo(clientes, listaSockets, &espera, &clientesEspera);
+        exit(1); //cierro todo el programa
+    }
+    Cliente padding;
+    strcpy(padding.nombre, "padding");
+    strcpy(padding.ip, "padding");
+    agregarVector(&clientesEspera, &padding); //agregar padding pq la pos 0 de espera es el servidor
+    //el proceso es que si hay algo nuevo en server, lo agrego al vector de sockets de los cuales hago poll()
+    //si recibo un mensaje el cual no es correcto o lo que sea lo mato
+    //crear vector de gente que quiere entrar
+    WSAPOLLFD pollStruct;
+    pollStruct.fd = servidor;  //socket en el q escucha el server
+    pollStruct.events = POLLRDNORM;//si hay datos para leer
+    pollStruct.revents = 0; //inicializo en 0, osea sin salida
+    agregarVector(&espera, &pollStruct);
+    WSAPOLLFD* pfds = (WSAPOLLFD *)espera.info;
+    struct sockaddr_in cliente;
+    while(1)
+    {
+        int eventos = WSAPoll(pfds, getSize(&espera), -1); //espera bloqueante infinita
+        if (eventos == SOCKET_ERROR) //si da -1 es pq hubo un error, que lo muestre
+        {
+            printf("WSAPoll error: %d\n", WSAGetLastError());
+            break;
+        }
+        if (eventos <= 0)
+            continue;
+        //si hubo algun evento y este es justo del 0 (socket del servidor) y es de tipo pidiendo conexion
+        if(pfds[0].revents & POLLRDNORM)
+        {
+            puts("nuevo cliente");
+            int tam = sizeof(cliente);
+            SOCKET nuevoCliente = accept(servidor, (struct sockaddr*)&cliente, &tam);
+            if(nuevoCliente != INVALID_SOCKET)
+            {
+                WSAPOLLFD nuevo;
+                nuevo.fd = nuevoCliente;
+                nuevo.events = POLLRDNORM;
+                nuevo.revents = 0;
+                agregarVector(&espera, &nuevo); //agrego el socket a la lista de espera
+                Cliente cNuevo;
+                obtenerIpV4String(&cliente, cNuevo.ip, 16);
+                agregarVector(&clientesEspera, &cNuevo);
+                enviarMensaje("[Servidor] use /log nombre para iniciar sesion, el nombre es de maximo 32 caracteres", nuevoCliente);
+            }
+
+            eventos--;
+            pfds = (WSAPOLLFD *)espera.info; //por si realloc movio el bloque
+        }
+        size_t total = getSize(&espera);
+        size_t i = 1; //desde el 1 pq el 0 no es cliente
+        while(i < total && eventos > 0) //mientras haya eventos y queden sin revisar
+        {
+            if (pfds[i].revents != 0)
+            {
+                eventos--;
+                if(pfds[i].revents & (POLLERR | POLLHUP)) //si hay algun error en el socket sacarlo
+                {
+                    puts("error en socket, cerrando");
+                    closesocket(pfds[i].fd);
+                    WSAPOLLFD sacado;
+                    Cliente c;
+                    sacarPosVector(&espera, i, &sacado);
+                    sacarPosVector(&clientesEspera,i, &c);
+                    pfds = (WSAPOLLFD *)espera.info;
+                    total = getSize(&espera);
+                    continue; //no incrementar i pq el ultimo elemento paso a la posicion i
+                }
+
+                if(pfds[i].revents & POLLRDNORM) //si hay un mensaje
+                {
+                    Cliente cSacado;
+                    char aux[33];
+                    puts("mensaje recibido");
+                    int pasoConexion = validarConexion(pfds[i].fd, aux);
+                    if(!pasoConexion) //si no paso, sacarlo
+                    {
+                        enviarMensaje(RED "[servido] Intento de conexion invalido" RESET, pfds[i].fd);
+                        closesocket(pfds[i].fd);
+                        WSAPOLLFD sacado;
+                        sacarPosVector(&espera, i, &sacado);
+                        sacarPosVector(&clientesEspera, i, &cSacado);
+                        pfds = (WSAPOLLFD *)espera.info;
+                        total = getSize(&espera);
+                        continue; //el ultimo elemento ahora esta en i
+                    }
+                    //sacarlo del poll
+                    enviarMensaje("sali", sktInterrumpir);
+                    //si paso hay que sacarlo de aca de espera y ponerlo en el otro poll
+                    pthread_mutex_lock(&lock); //pido bloqueo el hilo de reenvio para poder ponerlo
+                    //agregarlo al vector del oto hilo
+                    WSAPOLLFD nuevo;
+                    nuevo.fd = pfds[i].fd;
+                    nuevo.events = POLLRDNORM;
+                    nuevo.revents = 0;
+                    agregarVector(listaSockets, &nuevo);
+                    sacarPosVector(&clientesEspera, i, &cSacado); //sacar del de clientes de aca y agregar al del otro hilo
+                    strcpy(cSacado.nombre, aux); //agregar nombre si paso
+                    agregarVector(clientes, &cSacado);
+                    pthread_mutex_unlock(&lock);//desbloqueo
+                    //sacarlo del vecto de este
+                    WSAPOLLFD sacado;
+                    sacarPosVector(&espera, i, &sacado);
+                    enviarMensaje("[Servidor] Conexion exitosa, entrando al servidor", nuevo.fd);
+                    pfds = (WSAPOLLFD *)espera.info;
+                    total = getSize(&espera);
+                    continue;
+                }
+            }
+            i++;
+        }
+    }
+    limpiarTodo(clientes, listaSockets, &espera, &clientesEspera);
+}
+//TODO AGREGAR VALIDACION CON CRIPTOGRAFIA, por ahora es solo un /log nombre
+static int validarConexion(SOCKET emisor, char *nombre) //funcion x ahora con ia, rehacer dps
+{
+    char buf[MAX_TAM_MSJ];
+    int n = recv(emisor, buf, MAX_TAM_MSJ - 1, 0);
+    if (n <= 0)
+        return 0;
+    buf[n] = '\0';
+
+    /* Quitar '\r' o '\n' finales si el cliente envia salto de linea */
+    while (n > 0 && (buf[n - 1] == '\n' || buf[n - 1] == '\r'))
+    {
+        buf[--n] = '\0';
+    }
+
+    /* Debe empezar exactamente con "/log " (5 caracteres) */
+    const char prefijo[] = "/log ";
+    size_t lenPrefijo = sizeof(prefijo) - 1;
+    if (strncmp(buf, prefijo, lenPrefijo) != 0)
+        return 0;
+
+    const char *inicioNombre = buf + lenPrefijo;
+
+    /* Validar longitud: al menos 1 caracter y maximo 32 */
+    size_t lenNombre = strlen(inicioNombre);
+    if (lenNombre == 0 || lenNombre > MAX_NOMBRE)
+        return 0;
+
+    /* Verificar que no haya espacios extra ni caracteres de control */
+    for (size_t i = 0; i < lenNombre; i++)
+    {
+        unsigned char c = (unsigned char)inicioNombre[i];
+        if (c <= 32 || c == 127)
+            return 0;
+    }
+
+    memcpy(nombre, inicioNombre, lenNombre + 1);
+    return 1;
+}
+
+
+//validar null
+static void limpiarTodo(ArrayDinamico * clientes, ArrayDinamico * listaSockets, ArrayDinamico * espera, ArrayDinamico * clientesEspera)
+{
+    limpiar(listaSockets);
+    limpiar(espera);
+    destruirVector(clientes);
+    destruirVector(clientesEspera);
+    WSACleanup();
+}
+
+int obtenerIpV4String(const struct sockaddr *addr, char *ipBuf, size_t tamBuf)
+{
+    const struct sockaddr_in *sa4 = (const struct sockaddr_in *)addr;
+    return inet_ntop(AF_INET, &(sa4->sin_addr), ipBuf, (socklen_t)tamBuf) != NULL;
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

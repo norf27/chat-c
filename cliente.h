@@ -13,7 +13,7 @@
 #define ERROR 0
 #define EXITO 1
 #define MAX_TAM_MSJ 8192
-int usarCliente(int puerto, char* ipServer, char* nombre);
+int usarCliente(int puerto, char* ipServer);
 
 
 #endif // CLIENTE_H_INCLUDED

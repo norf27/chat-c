@@ -28,13 +28,15 @@ static SOCKET iniciarCliente(int puerto, char* direccion);
 static int direccionValida(char * direccion);
 static int puertoValido(int puerto);
 static int mensajeValido(char * msj);
-static int enviarMensaje(char *msj, SOCKET skt, char* nombre);
+static int enviarMensaje(char *msj, SOCKET skt);
 static int recibirMensaje(SOCKET skt, char* msjOut);
 static void limpiarSesion(SOCKET skt);
 static void *recibirYMostrar(void*arg);
 static void imprimirSobreLinea(EstadoConsola *ec, const char *texto);
 static int leerLineaEditable(char *buf, size_t tam, const char *prompt, volatile bool *debe_redibujar);
-int usarCliente(int puerto, char* ipServer, char* nombre);
+
+int conectado = 1;
+
 //enviar puerto donde trabaja y direccion del servidor
 static SOCKET iniciarCliente(int puerto, char* direccion)
 {
@@ -127,24 +129,16 @@ static int mensajeValido(char * msj)
     }
     return 1;
 }
-static int enviarMensaje(char *msj, SOCKET skt, char* nombre)
+static int enviarMensaje(char *msj, SOCKET skt)
 {
-    char msjFinal[MAX_TAM_MSJ];
 
     if(!mensajeValido(msj) || skt == INVALID_SOCKET)
     {
         printf("Mensaje invalido, no se puede enviar\n");
         return ERROR;
     }
-    //agregar nombre al mensaje
-    int escritos = snprintf(msjFinal, sizeof(msjFinal), "[%s] %s", nombre, msj);
-    if (escritos < 0 || (size_t)escritos >= sizeof(msjFinal))
-    {
-        printf("Mensaje demasiado largo para formatear\n");
-        return ERROR;
-    }
 
-    if (send(skt, msjFinal, escritos, 0) == SOCKET_ERROR)
+    if (send(skt, msj, strlen(msj), 0) == SOCKET_ERROR)
     {
         printf("Error al enviar mensaje\n");
         return ERROR;
@@ -154,11 +148,12 @@ static int enviarMensaje(char *msj, SOCKET skt, char* nombre)
 static int recibirMensaje(SOCKET skt, char* msjOut)
 {
     char mensaje[MAX_TAM_MSJ];
-    int recv_size;
+    int recv_size = recv(skt, mensaje, MAX_TAM_MSJ - 1, 0);
     //printf("Esperando respuesta entrante...\n");
-	if((recv_size = recv(skt, mensaje, MAX_TAM_MSJ - 1, 0)) == SOCKET_ERROR)
+	if(recv_size == SOCKET_ERROR || recv_size == 0)
     {
         printf(RED "Recepcion fallida\n");
+        conectado = 0;
         return 0;
     }
 
@@ -195,7 +190,7 @@ static void *recibirYMostrar(void*arg)
     return NULL;
 }
 
-int usarCliente(int puerto, char* ipServer, char* nombre)
+int usarCliente(int puerto, char* ipServer)
 {
     pthread_t id;
     char mensaje[MAX_TAM_MSJ];
@@ -218,7 +213,7 @@ int usarCliente(int puerto, char* ipServer, char* nombre)
         limpiarSesion(skt);
         return ERROR;
     }
-    printf(GREEN "conexion exitosa, entrando a chat en servidor: %s usando nombre: %s\n" RESET "use /quit para salir\n", ipServer, nombre);
+    printf(GREEN "conexion exitosa, entrando a sala de espera del servidor: %s\n" RESET "use /quit para salir\n", ipServer);
 
     //crear thread para recibir mensajes
     if (pthread_create(&id, NULL, recibirYMostrar, &args) != 0) //recibe: variable para almacenar el id, atributos(null es default), funcion a ejecutar y un puntero a algo que recibe como argumento
@@ -243,15 +238,16 @@ int usarCliente(int puerto, char* ipServer, char* nombre)
             snprintf(mensaje, sizeof(mensaje), "%s", borrador);
             if (strcmp(borrador, "/quit") == 0)
             {
-                enviarMensaje("se ha desconectado de la sala", skt, nombre);
+                enviarMensaje("se ha desconectado de la sala", skt);
                 borrador[0] = '\0';
                 break;
             }
-            enviarMensaje(mensaje, skt, nombre);
+            enviarMensaje(mensaje, skt);
             borrador[0] = '\0'; //limpiar borrador
         }
         Sleep(15); //sleep para que no se vuelva loco
-    }while(1);
+    }while(conectado);
+    system("pause");
     limpiarSesion(skt);
     pthread_join(id, NULL); //esperar a que termine el hilo que recibe (va a tirar error el recv rapido pq le hicimos un shutdown)
     pthread_mutex_destroy(&ec.mtx); //matar el mutex

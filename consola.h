@@ -18,7 +18,6 @@ typedef struct
 {
     int puerto;
     char ip[MAX_IP_STR];
-    char nombre[BUFFER_NOMBRE];
 }ConexionCliente;
 void mostrarMenu();
 ConexionCliente pedirDatosCliente();

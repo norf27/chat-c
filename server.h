@@ -7,10 +7,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <time.h>
+#include <pthread.h>
 #include "vectorDinamico.h"
 #define ERROR 0
 #define EXITO 1
 #define MAX_TAM_MSJ 8192
+
 void iniciarServer(int puerto);
-void matarServidor();
 #endif // SERVER_H_INCLUDED
