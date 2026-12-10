@@ -349,13 +349,14 @@ static int procesarComando(SOCKET mensajero, const char * msj, ArrayDinamico * l
     if(strncmp(msj, "/count", 7) == 0) //devolver al que mando el mensaje la cantidad de personas en la sala
     {
         char rta[MAX_TAM_MSJ];
-        snprintf(rta, MAX_TAM_MSJ, "[Servidor] En la sala hay %d participantes actualmente", getSize(listaSockets)-2); //-2 x el server y el socket auxiliar
+        snprintf(rta, MAX_TAM_MSJ, "[Servidor] En la sala hay %d participantes actualmente", getSize(listaSockets)-1); //-1 x el socket para interrumpir
         enviarMensaje(rta, mensajero);
         return 1; //era un comando
     }
     if(strncmp(msj, "/list", 6) == 0) //devolver al que mando el mensaje las personas en la sala
     {
         char rta[MAX_TAM_MSJ] = "";
+        strcat(rta, "\n");
         for(int i = 1; i<getSize(clientes); i++)
         {
             Cliente c;
@@ -489,6 +490,7 @@ static void salaEspera(void * arg)
                     strcpy(cSacado.nombre, aux); //agregar nombre si paso
                     agregarVector(clientes, &cSacado);
                     pthread_mutex_unlock(&lock);//desbloqueo
+                    enviarMensaje("sali", sktInterrumpir);//aviso por si entro de vuelta a lectura
                     //sacarlo del vecto de este
                     WSAPOLLFD sacado;
                     sacarPosVector(&espera, i, &sacado);
