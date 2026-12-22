@@ -361,13 +361,13 @@ static int procesarComando(SOCKET mensajero, const char * msj, ArrayDinamico * l
     if(strncmp(msj, "/list", 6) == 0) //devolver al que mando el mensaje las personas en la sala
     {
         char rta[MAX_TAM_MSJ] = "";
-        strcat(rta, "\n");
+        strcat(rta, "[Servidor] los participantes actuales son: \\n");
         for(int i = 1; i<getSize(clientes); i++)
         {
             Cliente c;
             leerPosVector(clientes, i, &c);
             strcat(rta, c.nombre);
-            strcat(rta, "\n");
+            strcat(rta, "\\n");
         }
         enviarMensaje(rta, mensajero);
         return 1; //era un comando

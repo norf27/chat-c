@@ -32,7 +32,7 @@ static int enviarMensaje(char *msj, SOCKET skt);
 static int recibirMensaje(SOCKET skt, char* msjOut);
 static void limpiarSesion(SOCKET skt);
 static void *recibirYMostrar(void*arg);
-static void imprimirSobreLinea(EstadoConsola *ec, const char *texto);
+static void imprimirSobreLinea(EstadoConsola *ec, char *texto);
 static int leerLineaEditable(char *buf, size_t tam, const char *prompt, volatile bool *debe_redibujar);
 
 int conectado = 1;
@@ -381,7 +381,7 @@ static int leerLineaEditable(char *buf, size_t tam, const char *prompt, volatile
  * Llama a esta funcion desde cualquier otra funcion o hilo
  * para imprimir un mensaje sin romper la linea que el usuario esta escribiendo.
  */
-static void imprimirSobreLinea(EstadoConsola *ec, const char *texto)
+static void imprimirSobreLinea(EstadoConsola *ec, char *texto)
 {
     if (ec == NULL || texto == NULL)
     {
@@ -403,6 +403,19 @@ static void imprimirSobreLinea(EstadoConsola *ec, const char *texto)
     putchar('\r');
 
     // 2. Imprime el mensaje entrante / aviso en su propia linea
+    size_t j = 0;
+    for (size_t i = 0; texto[i] != '\0'; i++)
+    {
+        if (texto[i] == '\\' && texto[i + 1] == 'n')
+        {
+            texto[j++] = '\n';
+            i++;
+        } else
+        {
+            texto[j++] = texto[i];
+        }
+    }
+    texto[j] = '\0';
     printf("%s", texto);
 
     // 3. Avisa al lector de teclado que debe volver a dibujar prompt + borrador
