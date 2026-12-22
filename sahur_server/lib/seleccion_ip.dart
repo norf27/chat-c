@@ -84,11 +84,11 @@ class _IngresoParametros extends State<IngresoParametros>
                             children: 
                             [
                               _ip1,
-                              Text("."),
+                              Text(".", style: TextStyle(color: Color(0xFFE6EDF3))),
                               _ip2,
-                              Text("."),
+                              Text(".", style: TextStyle(color: Color(0xFFE6EDF3))),
                               _ip3,
-                              Text("."),
+                              Text(".", style: TextStyle(color: Color(0xFFE6EDF3))),
                               _ip4
                             ],
                           ),
@@ -125,19 +125,19 @@ class _IngresoParametros extends State<IngresoParametros>
   {
     final (n1,n2,n3,n4) = ip;
     String error = "";
-    if(n1 <= 0 || n1 > 255)
+    if(n1 < 0 || n1 > 255)
     {
       error += "\nEl primer campo($n1) es invalido";
     }
-    if(n2 <= 0 || n2 > 255)
+    if(n2 < 0 || n2 > 255)
     {
       error += "\nEl segundo campo($n2) es invalido";
     }
-    if(n3 <= 0 || n3 > 255)
+    if(n3 < 0 || n3 > 255)
     {
       error += "\nEl tercer campo($n3) es invalido";
     }
-    if(n4 <= 0 || n4 > 255)
+    if(n4 < 0 || n4 > 255)
     {
       error += "\nEl cuarto campo($n4) es invalido";
     }
