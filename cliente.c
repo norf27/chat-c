@@ -403,7 +403,7 @@ static void imprimirSobreLinea(EstadoConsola *ec, const char *texto)
     putchar('\r');
 
     // 2. Imprime el mensaje entrante / aviso en su propia linea
-    printf("%s\n", texto);
+    printf("%s", texto);
 
     // 3. Avisa al lector de teclado que debe volver a dibujar prompt + borrador
     ec->debe_redibujar = true;

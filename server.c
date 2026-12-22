@@ -247,7 +247,12 @@ static int enviarMensaje(const char* msj, SOCKET skt)
         return MENSAJE_INVALIDO;
     }
     obtenerHoraMinutoSegundo(hora, 30);
-    snprintf(msjFinal, MAX_TAM_MSJ, "[%s]%s", hora, msj);
+    int n = snprintf(msjFinal, MAX_TAM_MSJ, "[%s]%s\n", hora, msj);
+    if (n < 0 || n >= MAX_TAM_MSJ)
+    {
+        printf("Mensaje truncado o error de formato\n");
+        return ERROR;
+    }
 	if(send(skt, msjFinal, strlen(msjFinal), 0) < 0)
     {
 		printf("Error al enviar mensaje\n");
