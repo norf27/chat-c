@@ -86,9 +86,9 @@ class _VistaMensajes extends State<VistaMensajes>
         (
           children: 
             [
-              Expanded
+              Expanded //mensajes
                 (
-                  flex: 2,
+                  flex: 4,
                   child: Container //adentro de este esta la parte de mensajes
                     (
                       width: double.infinity,
@@ -118,10 +118,13 @@ class _VistaMensajes extends State<VistaMensajes>
                       )
                     )
                 ),
-              Expanded
+              Expanded //enviar
                 (
                   flex: 1,
-                  child: Padding
+                  child: Container
+                  (
+                    color: Color.fromARGB(255, 81, 87, 92),
+                    child: Padding
                     (
                       padding: const EdgeInsets.all(8),
                       child: Row
@@ -178,6 +181,7 @@ class _VistaMensajes extends State<VistaMensajes>
                         ],
                       ),
                     )
+                  )
                 )
             ],
         );
