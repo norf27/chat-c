@@ -4,10 +4,10 @@ import 'dart:convert';
 import 'dart:io';
 class VistaMensajes extends StatefulWidget
 {
-  const VistaMensajes({required this.ip, required this.puerto, super.key});
+  const VistaMensajes({required this.ip, required this.puerto, required this.nombre, super.key});
   final (int, int, int, int) ip;
   final int puerto;
-
+  final String nombre;
   @override
   State<VistaMensajes> createState() => _VistaMensajes();
 }
@@ -18,7 +18,8 @@ class _VistaMensajes extends State<VistaMensajes>
   bool cargando = true;
   String error = "";
   final ControladorChat _controller = ControladorChat();
-  final _ControllerEnvio = TextEditingController(); 
+  final _controllerEnvio = TextEditingController(); 
+  final _scrollController = ScrollController();
   final _focusEnvio = FocusNode();
   late final SocketServer _conexion = SocketServer(_controller);
   @override
@@ -38,7 +39,7 @@ class _VistaMensajes extends State<VistaMensajes>
         backgroundColor: Color.fromARGB(255, 24, 30, 37),
         title: Text
           (
-            "parte de mensajes, con la ip: ${widget.ip.$1}.${widget.ip.$2}.${widget.ip.$3}.${widget.ip.$4}:${widget.puerto}",
+            "ip: ${widget.ip.$1}.${widget.ip.$2}.${widget.ip.$3}.${widget.ip.$4}:${widget.puerto}",
             style: TextStyle(color: Color(0xFFE6EDF3))
           ),
         leading: IconButton
@@ -62,7 +63,7 @@ class _VistaMensajes extends State<VistaMensajes>
     try
     {
       //espero a que devuelva
-      await _conexion.conectar(widget.ip, widget.puerto); //widget es para referenciar al dueño de este estado
+      await _conexion.conectar(widget.ip, widget.puerto, widget.nombre); //widget es para referenciar al dueño de este estado
       if (!mounted) return; //mounted es si esta en pantalla o no
       setState(() 
       {
@@ -82,107 +83,24 @@ class _VistaMensajes extends State<VistaMensajes>
   }
   Widget _pantallaMensajes(BuildContext context)
   {
-    return Column
+    return Stack
         (
           children: 
             [
-              Expanded //mensajes
+              Positioned.fill
+              (
+                child: Container
                 (
-                  flex: 4,
-                  child: Container //adentro de este esta la parte de mensajes
-                    (
-                      width: double.infinity,
-                      child: ListenableBuilder
-                      (
-                        listenable: _controller,
-                        builder:
-                        (
-                          (_, _)
-                          {
-                            return SizedBox
-                            (
-                              width: double.infinity, 
-                              child: 
-                              SingleChildScrollView
-                              (
-                                padding: const EdgeInsets.all(12),
-                                child: Column
-                                (
-                                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                                  children: List.of(_controller.mensajes),
-                                ),
-                              )
-                            );
-                          }
-                        )
-                      )
-                    )
-                ),
-              Expanded //enviar
-                (
-                  flex: 1,
-                  child: Container
-                  (
-                    color: Color.fromARGB(255, 81, 87, 92),
-                    child: Padding
-                    (
-                      padding: const EdgeInsets.all(8),
-                      child: Row
-                      (
-                        crossAxisAlignment: CrossAxisAlignment.center,
-                        children: 
-                        [
-                          Expanded
-                          (
-                            child: TextField
-                            (
-                              focusNode: _focusEnvio,
-                              decoration: InputDecoration
-                              (
-                                counterText: '',
-                                border: OutlineInputBorder
-                                (
-                                  borderRadius: BorderRadius.circular(24)
-                                ), 
-                                fillColor: Color(0xFFE6EDF3), 
-                                filled: true
-                              ),
-                              controller: _ControllerEnvio,
-                              maxLength: 8000,
-                              onSubmitted: (texto)
-                              {
-                                String texto = _ControllerEnvio.text;
-                                if(texto.trim() != "")
-                                {
-                                  _conexion.enviar(texto); //enviar por socket
-                                  _controller.agregarMensaje(true, texto); //mostrar en app
-                                  _ControllerEnvio.clear();
-                                  FocusScope.of(context).requestFocus(_focusEnvio);
-                                }
-                              },
-                            )
-                          ),
-                          IconButton
-                          (
-                            icon: Icon(Icons.send, color: Color(0xFFE6EDF3)),
-                            iconSize: 45, 
-                            onPressed: ()
-                            {
-                              String texto = _ControllerEnvio.text;
-                              if(texto.trim() != "")
-                              {
-                                _conexion.enviar(texto); //enviar por socket
-                                _controller.agregarMensaje(true, texto); //mostrar en app
-                                _ControllerEnvio.clear();
-                                FocusScope.of(context).requestFocus(_focusEnvio);
-                              }
-                            },
-                          )
-                        ],
-                      ),
-                    )
-                  )
+                  child: _mensajes(context)
                 )
+              ),
+              Positioned
+              (
+                bottom: 15,
+                left: 5,
+                right: 5,
+                child: _barraEnvio(context)
+              )
             ],
         );
   }
@@ -208,6 +126,88 @@ class _VistaMensajes extends State<VistaMensajes>
       ),
     );
   }
+  Widget _mensajes(BuildContext context)
+  {
+    return ListenableBuilder
+                      (
+                        listenable: _controller,
+                        builder:
+                        (
+                          (_, _)
+                          {
+                            return SizedBox
+                            (
+                              width: double.infinity, 
+                              child: 
+                              SingleChildScrollView
+                              (
+                                controller: _scrollController,
+                                padding: const EdgeInsets.fromLTRB(12, 12, 12, 105),
+                                child: Column
+                                (
+                                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                                  children: List.of(_controller.mensajes),
+                                ),
+                              )
+                            );
+                          }
+                        )
+                      );
+  }
+  Widget _barraEnvio(BuildContext context)
+  {
+    return Row
+    (
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: 
+      [
+        Expanded
+        (
+          child: TextField
+          (
+            focusNode: _focusEnvio,
+            decoration: InputDecoration
+            (
+              counterText: '',
+              border: OutlineInputBorder
+              (
+                borderRadius: BorderRadius.circular(24),
+              ),
+              fillColor: Color(0xFFE6EDF3),
+              filled: true,
+            ),
+            controller: _controllerEnvio,
+            maxLength: 8000,
+            onSubmitted: (texto) => _enviarMensaje(),
+          ),
+        ),
+        IconButton
+        (
+          icon: Icon(Icons.send, color: Color(0xFFE6EDF3)),
+          iconSize: 45,
+          onPressed: () => _enviarMensaje(),
+        ),
+      ],
+    );
+  }
+  void _enviarMensaje()
+  {
+    String texto = _controllerEnvio.text;
+    if (texto.trim() != "")
+    {
+      _conexion.enviar(texto); //enviar por socket
+      _controller.agregarMensaje(true, texto, "??:??:??"); //mostrar en app, por ahora sin hora, dps se le agrega solo
+      _controllerEnvio.clear();
+      FocusScope.of(context).requestFocus(_focusEnvio);
+      WidgetsBinding.instance.addPostFrameCallback( //agregar un callback dps de dibujar el fram frame
+        (_) //este callback se ejecuta solo 1 vez, no es fijar algo que se ejecuta periodico dps de cada frame
+        {
+          if (!_scrollController.hasClients) return;
+          _scrollController.jumpTo(_scrollController.position.maxScrollExtent);
+        }
+      );
+    }
+  }
 }
 
 class SocketServer
@@ -216,7 +216,7 @@ class SocketServer
   final ControladorChat controlador;
   Socket? _socket; //socket en si
 
-  Future<void> conectar((int, int, int, int) ip, int puerto) async
+  Future<void> conectar((int, int, int, int) ip, int puerto, String nombre) async
   {
     final host = '${ip.$1}.${ip.$2}.${ip.$3}.${ip.$4}';
     await Future.delayed(const Duration(seconds: 2));
@@ -228,9 +228,9 @@ class SocketServer
     );
     _socket = socket;
     
-    _leerLineas(socket); //iniciar lectura de lineas
+    _leerLineas(socket, nombre); //iniciar lectura de lineas
   }
-  Future<void> _leerLineas(Socket socket) async
+  Future<void> _leerLineas(Socket socket, String nombre) async
   {
     try
     {
@@ -238,7 +238,29 @@ class SocketServer
       await for (final linea in lineas)//esto de aca es el bucle que hace espera bloqueante(solo en esta funcion, no congela UI) cada vez que se recibe algo
       {
         final limpia = linea.replaceAll('\\n', '\n').trimRight();
-        controlador.agregarMensaje(false, limpia);
+        String hora = limpia.substring(1, 8); //queda hora sin los []
+        String sinHora = limpia.substring(10);//queda solo [nombre]mensaje...
+        int inicio_nombre = sinHora.indexOf("[");
+        int fin_nombre = sinHora.indexOf("]");
+        String mensajero = sinHora.substring(inicio_nombre+1,fin_nombre);
+        String plano = sinHora.substring(fin_nombre+1);
+        if(mensajero == "Servidor")
+        {
+          if(plano == " use /log nombre para iniciar sesion, el nombre es de maximo 32 caracteres")
+          {
+            enviar("/log $nombre");
+          }
+          else
+          {
+            controlador.agregarAviso(plano);
+          }
+          
+        }
+        else
+        {
+          controlador.agregarMensaje(false, "$mensajero: $plano", hora);
+        }
+        
       }
       controlador.agregarAviso("Servidor cerró la conexión");
     }
@@ -276,24 +298,19 @@ class ControladorChat extends ChangeNotifier
 {
   List<Widget> mensajes = [];
 
-  void agregarMensaje(bool propio, String mensaje)
+  void agregarMensaje(bool propio, String mensaje, String hora)
   {
     final ahora = DateTime.now();
     final ahoraTxt = "${ahora.hour.toString()}:"+"${ahora.minute.toString()}:"+"${ahora.second.toString()}";
-    final inicioHora = mensaje.indexOf("[");
-    final finHora = mensaje.indexOf("]");
-    String hora = switch((propio, inicioHora, finHora))
+    String horaMsj = switch(propio)
     {
-      (true, _, _) => ahoraTxt, //si es propio calcula ahora la hora
-      (false, -1, _) => "??:??:??", //si es recibido y no tiene [ o ] pone ??
-      (false, _, -1) => "??:??:??",
-      (false, _, _) => mensaje.substring(1,8) //si es recibido y tiene todo sacala del msj
+      true => ahoraTxt,
+      false => hora //si es recibido y tiene todo sacala del msj
     };
-    String texto = mensaje.substring(finHora + 1);
   
     mensajes.add
     (
-      BurbujaMensaje(texto: texto, esPropio: propio, esAviso: false, hora: hora)
+      BurbujaMensaje(texto: mensaje, esPropio: propio, esAviso: false, hora: horaMsj)
     );
     notifyListeners();
   }

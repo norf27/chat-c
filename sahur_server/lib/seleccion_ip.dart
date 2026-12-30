@@ -34,13 +34,13 @@ class _IngresoParametros extends State<IngresoParametros>
   final controladorTextoIP3 = TextEditingController();
   final controladorTextoIP4 = TextEditingController();
   final controladorPuerto = TextEditingController();
-
+  final controladorNombre = TextEditingController();
   final _focusIP1 = FocusNode();
   final _focusIP2 = FocusNode();
   final _focusIP3 = FocusNode();
   final _focusIP4 = FocusNode();
   final _focusPuerto = FocusNode();
-
+  final _focusNombre = FocusNode();
   @override void dispose()
   {
     controladorTextoIP1.dispose();
@@ -84,18 +84,20 @@ class _IngresoParametros extends State<IngresoParametros>
                             children: 
                             [
                               _ip1,
-                              Text(".", style: TextStyle(color: Color(0xFFE6EDF3))),
+                              Text(".", style: TextStyle(color: Color(0xFFE6EDF3), fontSize: 40)),
                               _ip2,
-                              Text(".", style: TextStyle(color: Color(0xFFE6EDF3))),
+                              Text(".", style: TextStyle(color: Color(0xFFE6EDF3), fontSize: 40)),
                               _ip3,
-                              Text(".", style: TextStyle(color: Color(0xFFE6EDF3))),
+                              Text(".", style: TextStyle(color: Color(0xFFE6EDF3), fontSize: 40)),
                               _ip4
                             ],
                           ),
                         )
                     ),
                   Text("Ingrese el numero de puerto:", style: TextStyle(color: Color(0xFFE6EDF3))),
-                  SizedBox(width: 150, child: TextField(focusNode: _focusPuerto,decoration: InputDecoration(border: OutlineInputBorder(), counterText: '',), controller: controladorPuerto, maxLength: 5, keyboardType: TextInputType.number, inputFormatters: <TextInputFormatter>[FilteringTextInputFormatter.digitsOnly], style: TextStyle(color: Color(0xFFE6EDF3)), textInputAction: TextInputAction.done)),
+                  SizedBox(width: 150, child: TextField(focusNode: _focusPuerto,decoration: InputDecoration(border: OutlineInputBorder(), counterText: '',), controller: controladorPuerto, maxLength: 5, keyboardType: TextInputType.number, inputFormatters: <TextInputFormatter>[FilteringTextInputFormatter.digitsOnly], style: TextStyle(color: Color(0xFFE6EDF3)), textInputAction: TextInputAction.next, onSubmitted: (_) => FocusScope.of(context).requestFocus(_focusNombre))),
+                  Text("Ingrese el nombre con el que conectarse:", style: TextStyle(color: Color(0xFFE6EDF3))),
+                  SizedBox(width: 150, child: TextField(focusNode: _focusNombre,decoration: InputDecoration(border: OutlineInputBorder(), counterText: '',), controller: controladorNombre, maxLength: 32, style: TextStyle(color: Color(0xFFE6EDF3)), textInputAction: TextInputAction.done)),
                   ElevatedButton
                     (
                       style: ElevatedButton.styleFrom(textStyle: TextStyle(color: Color(0xFFE6EDF3))),
@@ -105,8 +107,9 @@ class _IngresoParametros extends State<IngresoParametros>
                           {
                             final (int, int, int, int) ip = (int.parse(controladorTextoIP1.text), int.parse(controladorTextoIP2.text), int.parse(controladorTextoIP3.text), int.parse(controladorTextoIP4.text));
                             final puerto = int.parse(controladorPuerto.text);
-                            _validarIntento(ip, puerto);
-                            Navigator.push(context, MaterialPageRoute<void> (builder: (context) => VistaMensajes(ip: ip, puerto: puerto,)));
+                            final nombre = controladorNombre.text;
+                            _validarIntento(ip, puerto, nombre);
+                            Navigator.push(context, MaterialPageRoute<void> (builder: (context) => VistaMensajes(ip: ip, puerto: puerto, nombre: nombre)));
                           }
                           catch (msj) 
                           {
@@ -121,7 +124,7 @@ class _IngresoParametros extends State<IngresoParametros>
               )
     );
   }
-  void _validarIntento((int, int, int, int) ip, int puerto)
+  void _validarIntento((int, int, int, int) ip, int puerto, String? nombre)
   {
     final (n1,n2,n3,n4) = ip;
     String error = "";
@@ -144,6 +147,10 @@ class _IngresoParametros extends State<IngresoParametros>
     if(puerto <= 0 || puerto > 65535)
     {
       error += "\nEl puerto($puerto) es invalido";
+    }
+    if(nombre == null || nombre.trim() == '')
+    {
+      error += "\nEl nombre es invalido";
     }
     if(error != "")
     {
