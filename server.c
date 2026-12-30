@@ -29,8 +29,8 @@ static void salaEspera(void * arg);
 static void limpiarTodo(ArrayDinamico * clientes, ArrayDinamico * listaSockets, ArrayDinamico * espera, ArrayDinamico * clientesEspera);
 int obtenerIpV4String(const struct sockaddr *addr, char *ipBuf, size_t tamBuf);
 static int validarConexion(SOCKET emisor, char * nombre);
-
-
+int comparar(void * wsa, void * socket);
+static void enviarAviso(const char * msj, ArrayDinamico * listaSockets);
 
 pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER; //lock porque va a haber 2 threads, 1 de sala de espera y 1  de reenvio de mensajes, los 2 usan el vector dinamico con la lista de sockets, asi no se chocan
 
@@ -187,6 +187,9 @@ void iniciarServer(int puerto)
                     Cliente c;
                     sacarPosVector(&listaSockets, i, &sacado);
                     sacarPosVector(&clientes, i, &c);
+                    char aviso[MAX_TAM_MSJ];
+                    sprintf(aviso, "%s abandono el chat", c.nombre);
+                    enviarAviso(aviso, &listaSockets); //enviar aviso de que se fue
                     pfds = (WSAPOLLFD *)listaSockets.info;
                     total = getSize(&listaSockets);
                     continue; //no incrementar i pq el ultimo elemento paso a la posicion i
@@ -372,7 +375,20 @@ static int procesarComando(SOCKET mensajero, const char * msj, ArrayDinamico * l
         enviarMensaje(rta, mensajero);
         return 1; //era un comando
     }
-
+    if(strncmp(msj, "/quit", 6) == 0)
+    {
+        WSAPOLLFD tmp;
+        Cliente cli;
+        int pos = getPos(listaSockets, &mensajero, comparar);
+        //no verifico -1 pq no deberia pasar nunca que el socket no este en la lista de sockets
+        sacarPosVector(clientes, pos, &cli);
+        sacarPosVector(listaSockets, pos, &tmp);
+        char aviso[MAX_TAM_MSJ];
+        sprintf(aviso, "%s abandono el chat", cli.nombre);
+        enviarAviso(aviso, listaSockets); //enviar aviso de que se fue
+        closesocket(tmp.fd);
+        return 1;
+    }
     return 0;
 }
 
@@ -472,7 +488,7 @@ static void salaEspera(void * arg)
                     int pasoConexion = validarConexion(pfds[i].fd, aux);
                     if(!pasoConexion) //si no paso, sacarlo
                     {
-                        enviarMensaje(RED "[servido] Intento de conexion invalido" RESET, pfds[i].fd);
+                        enviarMensaje(RED "[Servidor] Intento de conexion invalido" RESET, pfds[i].fd);
                         closesocket(pfds[i].fd);
                         WSAPOLLFD sacado;
                         sacarPosVector(&espera, i, &sacado);
@@ -568,9 +584,29 @@ int obtenerIpV4String(const struct sockaddr *addr, char *ipBuf, size_t tamBuf)
 }
 
 
+int comparar(void * wsa, void * socket) //solo confiable para saber si son iguales el socket y el socket guardado en wsa
+{
+    WSAPOLLFD * w = (WSAPOLLFD*)wsa;
+    SOCKET * s = (SOCKET*)socket;
+    return w->fd == *s ? 0 : 1; //0 si son iguales, 1 sino
+}
 
+static void enviarAviso(const char * msj, ArrayDinamico * listaSockets)
+{
+    WSAPOLLFD sacado;
+    char msjFinal[MAX_TAM_MSJ];
+    //buscar nombre de forma super ineficiente
 
-
+    snprintf(msjFinal, MAX_TAM_MSJ -1, "[Servidor] %s", msj);
+    for(int i = 1; i<getSize(listaSockets);i++) //arranca desde 1 pq el 0 es el servidor propio
+    {
+        leerPosVector(listaSockets, i, &sacado);
+        if(enviarMensaje(msjFinal, sacado.fd) == MENSAJE_INVALIDO)
+        {
+            break; //si es invalido no se lo voy a poder mandara nadie
+        }
+    }
+}
 
 
 

@@ -34,9 +34,7 @@ static void limpiarSesion(SOCKET skt);
 static void *recibirYMostrar(void*arg);
 static void imprimirSobreLinea(EstadoConsola *ec, char *texto);
 static int leerLineaEditable(char *buf, size_t tam, const char *prompt, volatile bool *debe_redibujar);
-
 int conectado = 1;
-
 //enviar puerto donde trabaja y direccion del servidor
 static SOCKET iniciarCliente(int puerto, char* direccion)
 {
@@ -238,7 +236,7 @@ int usarCliente(int puerto, char* ipServer)
             snprintf(mensaje, sizeof(mensaje), "%s", borrador);
             if (strcmp(borrador, "/quit") == 0)
             {
-                enviarMensaje("se ha desconectado de la sala", skt);
+                enviarMensaje(mensaje, skt);
                 borrador[0] = '\0';
                 break;
             }

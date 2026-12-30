@@ -1,5 +1,6 @@
 #include "vectorDinamico.h"
 static int redimensionarSiEsNecesario(ArrayDinamico* vec);
+typedef int (*cmp)(void*, void*);
 int crearVector(ArrayDinamico* vec, size_t tamInfo, size_t capInicial)
 {
     if(capInicial == 0)
@@ -106,7 +107,7 @@ void destruirVector(ArrayDinamico * vec)
     if(vec->info)
     {
         free(vec->info);
-        vec->info == NULL;
+        vec->info = NULL;
     }
     vec->capMax = 0;
     vec->tamInfo = 0;
@@ -115,4 +116,14 @@ void destruirVector(ArrayDinamico * vec)
 int getSize(ArrayDinamico * vec)
 {
     return vec->cantActual;
+}
+
+int getPos(ArrayDinamico * vec, void * buscado, cmp comparar)
+{
+    for(int i = 0; i< vec->cantActual; i++)
+    {
+        if(comparar(vec->info + vec->tamInfo * i, buscado) == 0)
+            return i;
+    }
+    return -1; //no lo encontro
 }
