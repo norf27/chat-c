@@ -49,6 +49,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "2.0.4"
+  cipherlib:
+    dependency: "direct main"
+    description:
+      name: cipherlib
+      sha256: "6a6a658059eda3a63e1402fdbfcc2db04ec4a39185f773e06e56d312b9a477df"
+      url: "https://pub.dev"
+    source: hosted
+    version: "0.12.0"
   cli_util:
     dependency: transitive
     description:
@@ -73,6 +81,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "1.19.1"
+  convertlib:
+    dependency: "direct main"
+    description:
+      name: convertlib
+      sha256: "57c9536bb6d413ce0724494e0aa8cadeae564b4dc3524b8df583689f897beaf2"
+      url: "https://pub.dev"
+    source: hosted
+    version: "4.4.4"
   cupertino_ui:
     dependency: transitive
     description:
@@ -128,6 +144,14 @@ packages:
     description: flutter
     source: sdk
     version: "0.0.0"
+  hashlib:
+    dependency: "direct main"
+    description:
+      name: hashlib
+      sha256: e994998fcd22683958cdfb84b62e289e7de288a39bb7bb39611df89eb96b500b
+      url: "https://pub.dev"
+    source: hosted
+    version: "4.2.6"
   image:
     dependency: transitive
     description:

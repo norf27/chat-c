@@ -2,6 +2,10 @@ import 'package:material_ui/material_ui.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'package:cipherlib/cipherlib.dart';
+import 'dart:typed_data';
+import 'package:hashlib/hashlib.dart';
+import 'package:convertlib/convertlib.dart';
 class VistaMensajes extends StatefulWidget
 {
   const VistaMensajes({required this.ip, required this.puerto, required this.nombre, super.key});
@@ -215,64 +219,75 @@ class SocketServer
   SocketServer(this.controlador);
   final ControladorChat controlador;
   Socket? _socket; //socket en si
-
-  Future<void> conectar((int, int, int, int) ip, int puerto, String nombre) async
+  late ResultadoHandshake _resultado;
+  final StreamController<List<int>> _streamController = StreamController<List<int>>();
+  late final Stream<List<int>> _streamCompartido = _streamController.stream.asBroadcastStream();
+  Future<void> conectar((int, int, int, int) ip, int puerto, String nombre) async 
   {
     final host = '${ip.$1}.${ip.$2}.${ip.$3}.${ip.$4}';
-    await Future.delayed(const Duration(seconds: 2));
-    final socket = await Socket.connect //conectar al socket
-    (
-      host,
-      puerto,
-      timeout: const Duration(seconds: 10),
-    );
+    final socket = await Socket.connect(host, puerto, timeout: const Duration(seconds: 10));
     _socket = socket;
-    
-    _leerLineas(socket, nombre); //iniciar lectura de lineas
+
+    socket.listen(
+      (chunk) {
+        if (!_streamController.isClosed) _streamController.add(chunk);
+      },
+      onError: (Object err) {
+        if (!_streamController.isClosed) _streamController.addError(err);
+      },
+      onDone: () {
+        if (!_streamController.isClosed) unawaited(_streamController.close());
+      },
+    );
+
+    final lector = LectorFramesTcp();
+    _resultado = await realizarHandshake(
+      usarFramingEnChat: true,
+      socket: socket,
+      lector: lector,
+      stream: _streamCompartido,
+      cipherlib: CipherLibAdapter(),
+      nombreUsuario: nombre,
+    );
+
+    unawaited(_leerLineas(socket, _streamCompartido, lector, _resultado, nombre));
   }
-  Future<void> _leerLineas(Socket socket, String nombre) async
+  Future<void> _leerLineas(Socket socket,Stream<List<int>> stream,LectorFramesTcp lector,ResultadoHandshake resultado,String nombre,) async 
   {
-    try
+    Future<void> procesarFrameCifrado(Uint8List frame) async 
     {
-      final lineas = socket.cast<List<int>>().transform(utf8.decoder).transform(const LineSplitter());//magia negra que recibe el mensaje
-      await for (final linea in lineas)//esto de aca es el bucle que hace espera bloqueante(solo en esta funcion, no congela UI) cada vez que se recibe algo
-      {
-        final limpia = linea.replaceAll('\\n', '\n').trimRight();
-        String hora = limpia.substring(1, 8); //queda hora sin los []
-        String sinHora = limpia.substring(10);//queda solo [nombre]mensaje...
-        int inicio_nombre = sinHora.indexOf("[");
-        int fin_nombre = sinHora.indexOf("]");
-        String mensajero = sinHora.substring(inicio_nombre+1,fin_nombre);
-        String plano = sinHora.substring(fin_nombre+1);
-        if(mensajero == "Servidor")
-        {
-          if(plano == " use /log nombre para iniciar sesion, el nombre es de maximo 32 caracteres")
-          {
-            enviar("/log $nombre");
-          }
-          else
-          {
-            controlador.agregarAviso(plano);
-          }
-          
+      final linea = descifrarTextoAesGcm(resultado.claveAes, frame);
+      final limpia = linea.replaceAll('\\n', '\n').trimRight();
+      String hora = limpia.substring(1, 8); // queda hora sin los []
+      String sinHora = limpia.substring(10); // queda solo [nombre]mensaje...
+      int inicio_nombre = sinHora.indexOf("[");
+      int fin_nombre = sinHora.indexOf("]");
+      String mensajero = sinHora.substring(inicio_nombre + 1, fin_nombre);
+      String plano = sinHora.substring(fin_nombre + 1);
+      if (mensajero == "Servidor") {
+        controlador.agregarAviso(plano);
+      } else {
+        controlador.agregarMensaje(false, "$mensajero: $plano", hora);
+      }
+    }
+
+    try {
+      for (final frame in resultado.framesSobrantes) {
+        await procesarFrameCifrado(frame);
+      }
+
+      await for (final chunk in stream) {
+        final frames = lector.push(chunk);
+        for (final frame in frames) {
+          await procesarFrameCifrado(frame);
         }
-        else
-        {
-          controlador.agregarMensaje(false, "$mensajero: $plano", hora);
-        }
-        
       }
       controlador.agregarAviso("Servidor cerró la conexión");
-    }
-    catch (e)
-    {
-      if (_socket != null)
-      {
+    } catch (e) {
+      if (_socket != null) {
         controlador.agregarAviso("Error de socket: $e");
       }
-    }
-    finally
-    {
+    } finally {
       _socket = null;
     }
   }
@@ -283,15 +298,28 @@ class SocketServer
     socket?.destroy();
     controlador.agregarAviso("Desconectado del chat");
   }
-  void enviar(String texto)
-  {
-    if(_socket == null)
-    {
+  Future<void> enviar(String texto, {bool usarFramingEnChat = true}) async {
+    final socket = _socket;
+    if (socket == null) {
       controlador.agregarAviso("No estas conectado");
       return;
     }
-    _socket?.write(texto);
+
+    try {
+      final cifrado = cifrarTextoAesGcm(_resultado.claveAes, texto);
+      if (usarFramingEnChat) {
+        await enviarFrame(socket, cifrado);
+      } else {
+        socket.add(cifrado);
+        await socket.flush();
+      }
+    } catch (e) {
+      if (_socket != null) {
+        controlador.agregarAviso("Error al enviar mensaje: $e");
+      }
+    }
   }
+  
 }
 
 class ControladorChat extends ChangeNotifier
@@ -423,5 +451,182 @@ class BurbujaMensaje extends StatelessWidget
         ),
       ),
     );
+  }
+}
+
+
+class LectorFramesTcp 
+{
+  final BytesBuilder _buffer = BytesBuilder(copy: false); //acumulador de bytes
+
+  List<Uint8List> push(List<int> chunk) //agregar un nuevo fragmento a la lista y devuelve los que ya se pueden extraer
+  {
+    _buffer.add(chunk);
+    final bytes = _buffer.toBytes();
+    final frames = <Uint8List>[];
+
+    var offset = 0;
+    while (bytes.length - offset >= 4)
+    {
+      final view = ByteData.sublistView(bytes, offset, offset + 4);
+      final len = view.getUint32(0, Endian.big); // igual que ntohl(net_len)
+
+      if (len == 0 || len > 1024 * 1024) 
+      {
+        throw FormatException('Tamaño de frame inválido: $len');
+      }
+      if (bytes.length - offset < 4 + len) 
+      {
+        break; // frame incompleto: esperar más chunks TCP
+      }
+
+      frames.add(Uint8List.fromList(bytes.sublist(offset + 4, offset + 4 + len)));
+      offset += 4 + len;
+    }
+
+    _buffer.clear();
+    if (offset < bytes.length) 
+    {
+      _buffer.add(bytes.sublist(offset)); // conservar resto parcial
+    }
+    return frames;
+  }
+}
+
+Future<void> enviarFrame(Socket socket, Uint8List payload) async
+  {
+    final frame = Uint8List(4 + payload.length); //pedir tamaño para un unico array, 4 de cabecera + tam de lo que quiero enviar
+    final view = ByteData.sublistView(frame); //magia negra
+    view.setUint32(0, payload.length, Endian.big); //escribe el tamaño en los primeros 4 bytes, igual que htonl(len) en C
+    frame.setRange(4, frame.length, payload); //escribe los bytes dps de la cabecera
+
+    socket.add(frame); //agrega al socket
+    await socket.flush(); //espera hasta que ya este vacio el socket
+  }
+Uint8List cifrarTextoAesGcm(Uint8List claveAes, String texto, {List<int>? aad}) {
+  final aes = AES(claveAes);
+  try {
+    final gcm = aes.gcm(); // nonceSize: 12, tagSize: 16 por defecto
+    return gcm.sealString(texto, aad: aad, encoding: Charset.utf8);
+  } finally {
+    aes.dispose(); // limpia la tabla GHASH y el estado interno
+  }
+}
+
+String descifrarTextoAesGcm(Uint8List claveAes, List<int> box, {List<int>? aad}) {
+  final aes = AES(claveAes);
+  try {
+    final gcm = aes.gcm();
+    return gcm.openString(box, aad: aad, encoding: Charset.utf8);
+  } finally {
+    aes.dispose();
+  }
+}
+
+Uint8List derivarClaveAesDesdeSecreto(List<int> secretoDh256) {
+  final digest = hkdf(
+    secretoDh256,
+    info: utf8.encode('dh-aes-key'),
+    keyLength: 32,
+  );
+  return Uint8List.fromList(digest.bytes);
+}
+class ResultadoHandshake 
+{
+  final Uint8List claveAes;
+  final List<Uint8List> framesSobrantes;
+
+  ResultadoHandshake({required this.claveAes, this.framesSobrantes = const [],});
+}
+Future<ResultadoHandshake> realizarHandshake({
+  required Socket socket,
+  required LectorFramesTcp lector,
+  required Stream<List<int>> stream,
+  required dynamic cipherlib,
+  required String nombreUsuario,
+  bool usarFramingEnChat = true,
+}) async 
+{
+  const dh = DH.ffdhe2048();
+
+  //generar par DH propio
+  final parCliente = dh.keygen();
+  final pubClienteRaw = parCliente.publicKey; //ya viene en 256 bytes big-endian
+  if (pubClienteRaw.length != dh.publicKeySize) 
+  {
+    throw StateError('Clave pública DH propia inválida: ${pubClienteRaw.length} bytes');
+  }
+
+  //enviar clave publica DH raw (256 bytes) con prefijo de 4 bytes big-endian
+  await enviarFrame(socket, pubClienteRaw);
+
+  //recibir clave publica DH binaria del servidor
+  Uint8List? pubServidorRaw;
+  final sobrantes = <Uint8List>[];
+  //magia
+  await for (final chunk in stream) {
+    final frames = lector.push(chunk);
+    for (final frame in frames) {
+      if (pubServidorRaw == null) {
+        pubServidorRaw = frame;
+      } else {
+        sobrantes.add(frame);
+      }
+    }
+    if (pubServidorRaw != null) {
+      break;
+    }
+  }
+
+  if (pubServidorRaw == null || pubServidorRaw.length != dh.publicKeySize) 
+  {
+    throw StateError('Clave pública DH del servidor inválida: ${pubServidorRaw?.length ?? 0} bytes',);
+  }
+
+  //derivar secreto compartido
+  final secretoDigest = dh.sharedSecret(parCliente.privateKey, pubServidorRaw);
+
+  //pasar el secreto por tu KDF para obtener la clave AES-256 (igual que generarClave en C)
+  final Uint8List claveAes = await cipherlib.derivarClaveAes(secretoDigest);
+
+  // 7. Enviar "ok" y "/log <nombre>" cifrados con AES-256-GCM
+  final okCifrado = await cipherlib.cifrarAesGcm(claveAes, 'ok');
+  if (usarFramingEnChat) {
+    await enviarFrame(socket, okCifrado);
+  } else {
+    socket.add(okCifrado);
+    await socket.flush();
+  }
+
+  final logCifrado = await cipherlib.cifrarAesGcm(claveAes, '/log $nombreUsuario');
+  if (usarFramingEnChat) {
+    await enviarFrame(socket, logCifrado);
+  } else {
+    socket.add(logCifrado);
+    await socket.flush();
+  }
+
+  return ResultadoHandshake(
+    claveAes: claveAes,
+    framesSobrantes: sobrantes,
+  );
+}
+class CipherLibAdapter {
+  Uint8List derivarClaveAes(HashDigest secretoDigest) {
+    final digest = hkdf(
+      secretoDigest.bytes,
+      info: utf8.encode('dh-aes-key'),
+      keyLength: 32,
+    );
+    return Uint8List.fromList(digest.bytes);
+  }
+
+  Uint8List cifrarAesGcm(Uint8List claveAes, String texto, {List<int>? aad}) {
+    final aes = AES(claveAes);
+    try {
+      return aes.gcm().seal(utf8.encode(texto), aad: aad);
+    } finally {
+      aes.dispose();
+    }
   }
 }

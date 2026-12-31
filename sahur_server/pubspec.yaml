@@ -7,8 +7,11 @@ environment:
   sdk: ^3.14.2
 
 dependencies:
+  cipherlib: ^0.12.0
+  convertlib: ^4.4.4
   flutter:
     sdk: flutter
+  hashlib: ^4.2.6
   material_ui: ^1.14.0
 
 dev_dependencies:
