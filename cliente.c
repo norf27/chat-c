@@ -2,6 +2,7 @@
 #define RED     "\033[31m"
 #define GREEN   "\033[32m"
 #define RESET   "\033[0m"
+#include "cifrado.h"
 /*
 struct sockaddr_in{
 	short int sin_family; 			//familia de direcciones. AF_INET
@@ -23,13 +24,14 @@ typedef struct {
 typedef struct { //struct para poder pasarle al thread 2 argumentos a traves de uno
     SOCKET skt;
     EstadoConsola *ec;
+    unsigned char clave[32];
 } ArgsReceptor;
 static SOCKET iniciarCliente(int puerto, char* direccion);
 static int direccionValida(char * direccion);
 static int puertoValido(int puerto);
 static int mensajeValido(char * msj);
-static int enviarMensaje(char *msj, SOCKET skt);
-static int recibirMensaje(SOCKET skt, char* msjOut);
+static int enviarMensaje(char *msj, SOCKET skt, unsigned char * claveAes);
+static int recibirMensaje(SOCKET skt, char* msjOut, const unsigned char * clave);
 static void limpiarSesion(SOCKET skt);
 static void *recibirYMostrar(void*arg);
 static void imprimirSobreLinea(EstadoConsola *ec, char *texto);
@@ -127,38 +129,43 @@ static int mensajeValido(char * msj)
     }
     return 1;
 }
-static int enviarMensaje(char *msj, SOCKET skt)
+static int enviarMensaje(char *msj, SOCKET skt, unsigned char * claveAes)
 {
-
+    char cifrado[MAX_TAM_MSJ + 28];
     if(!mensajeValido(msj) || skt == INVALID_SOCKET)
     {
         printf("Mensaje invalido, no se puede enviar\n");
         return ERROR;
     }
-
-    if (send(skt, msj, strlen(msj), 0) == SOCKET_ERROR)
+    int tamCifrado = aes_cifrar(claveAes, msj, strlen(msj), cifrado);
+    if(send(skt, cifrado, tamCifrado, 0) == SOCKET_ERROR)
     {
         printf("Error al enviar mensaje\n");
         return ERROR;
     }
     return EXITO;
 }
-static int recibirMensaje(SOCKET skt, char* msjOut)
+static int recibirMensaje(SOCKET skt, char* msjOut, const unsigned char * clave)
 {
-    char mensaje[MAX_TAM_MSJ];
-    int recv_size = recv(skt, mensaje, MAX_TAM_MSJ - 1, 0);
-    //printf("Esperando respuesta entrante...\n");
-	if(recv_size == SOCKET_ERROR || recv_size == 0)
+    unsigned char mensaje[MAX_TAM_MSJ + 28];
+    int recv_size = recv(skt, (char *)mensaje, sizeof(mensaje), 0);
+    if (recv_size == SOCKET_ERROR || recv_size == 0)
     {
-        printf(RED "Recepcion fallida\n");
+        printf(RED "Recepcion fallida\n" RESET);
         conectado = 0;
         return 0;
     }
 
-    mensaje[recv_size] = '\0'; //poner \0 por si corto el mensaje
-	//printf("%s", mensaje);
-	strncpy(msjOut, mensaje, MAX_TAM_MSJ);
-	return 1;
+    unsigned char textoPlano[MAX_TAM_MSJ];
+    int tamPlano = aes_descifrar(clave, mensaje, recv_size, textoPlano);
+    if (tamPlano < 0 || tamPlano >= MAX_TAM_MSJ)
+    {
+        return 0;
+    }
+
+    memcpy(msjOut, textoPlano, (size_t)tamPlano);
+    msjOut[tamPlano] = '\0';
+    return 1;
 }
 
 static void limpiarSesion(SOCKET skt)
@@ -178,7 +185,7 @@ static void *recibirYMostrar(void*arg)
     char msj[MAX_TAM_MSJ];
     while(1)
     {
-        if(!recibirMensaje(args->skt, msj))
+        if(!recibirMensaje(args->skt, msj, args->clave))
         {
             imprimirSobreLinea(args->ec, RED "finalizo la conexion con el servidor" RESET);
             break;
@@ -192,7 +199,7 @@ int usarCliente(int puerto, char* ipServer)
 {
     pthread_t id;
     char mensaje[MAX_TAM_MSJ];
-
+    unsigned char clave[32];
     SOCKET skt = iniciarCliente(puerto, ipServer);
     //a partir de aca empiezan vars para el control de la cosola
     char borrador[MAX_TAM_MSJ - 70] = {0}; //lo que se estaba escribiendo se va almacenar aca
@@ -211,8 +218,31 @@ int usarCliente(int puerto, char* ipServer)
         limpiarSesion(skt);
         return ERROR;
     }
+    //inicia parte DH
+    EVP_PKEY * keyCliente = generarLlaveDH(); //crear llave propia
+    unsigned char *msjEnviar = NULL;
+    int tamMsjEnviar = empaquetarLlave(keyCliente, &msjEnviar); //empaquetar llave
+    send(skt, msjEnviar, tamMsjEnviar, 0); //enviarsela
+    OPENSSL_free(msjEnviar);
+    int tamMsj = recv(skt, mensaje, MAX_TAM_MSJ - 1, 0); //esperar rta
+    EVP_PKEY * keyServidor = desempaquetarLlave((unsigned char*)mensaje, tamMsj); //desempaquetar rta
+    if(!keyServidor)
+    {
+        puts(RED "Error al iniciar conexion cifrada" RESET);
+        return 0;
+    }
+    size_t tamSec;
+    char * sec = derivarSecreto(keyCliente, keyServidor, &tamSec);
+    //ya use las llaves asi que las limpio
+    EVP_PKEY_free(keyServidor);
+    EVP_PKEY_free(keyCliente);
+    //generar clave y dps limpiar secreto
+    generarClave(sec, tamSec, clave);
+    OPENSSL_free(sec);
+    //ahora ya tenemos generada la clave
+    enviarMensaje("ok", skt, clave);
     printf(GREEN "conexion exitosa, entrando a sala de espera del servidor: %s\n" RESET "use /quit para salir\n", ipServer);
-
+    strncpy(args.clave, clave, 32);
     //crear thread para recibir mensajes
     if (pthread_create(&id, NULL, recibirYMostrar, &args) != 0) //recibe: variable para almacenar el id, atributos(null es default), funcion a ejecutar y un puntero a algo que recibe como argumento
     {
@@ -234,13 +264,13 @@ int usarCliente(int puerto, char* ipServer)
         {
             //si el usuario quiere imprimir poner en mensaje lo que el usuario quiere mandar
             snprintf(mensaje, sizeof(mensaje), "%s", borrador);
-            if (strcmp(borrador, "/quit") == 0)
+            if(strcmp(borrador, "/quit") == 0)
             {
-                enviarMensaje(mensaje, skt);
+                enviarMensaje(mensaje, skt, clave);
                 borrador[0] = '\0';
                 break;
             }
-            enviarMensaje(mensaje, skt);
+            enviarMensaje(mensaje, skt, clave);
             borrador[0] = '\0'; //limpiar borrador
         }
         Sleep(15); //sleep para que no se vuelva loco
@@ -388,19 +418,11 @@ static void imprimirSobreLinea(EstadoConsola *ec, char *texto)
 
     pthread_mutex_lock(&ec->mtx);
 
-    size_t p_len = ec->prompt ? strlen(ec->prompt) : 0;
-    size_t b_len = ec->borrador_actual ? strlen(ec->borrador_actual) : 0;
-    size_t ancho_linea = p_len + b_len;
-
-    // 1. Limpia la linea donde esta el borrador actual
+    // 1. Limpia la linea completa donde esta el borrador actual
     putchar('\r');
-    for (size_t i = 0; i < ancho_linea; i++)
-    {
-        putchar(' ');
-    }
-    putchar('\r');
+    printf("\x1b[2K");
 
-    // 2. Imprime el mensaje entrante / aviso en su propia linea
+    // 2. Normaliza secuencias \n literales y luego imprime
     size_t j = 0;
     for (size_t i = 0; texto[i] != '\0'; i++)
     {
@@ -408,13 +430,20 @@ static void imprimirSobreLinea(EstadoConsola *ec, char *texto)
         {
             texto[j++] = '\n';
             i++;
-        } else
+        }
+        else
         {
             texto[j++] = texto[i];
         }
     }
     texto[j] = '\0';
+
     printf("%s", texto);
+    size_t tlen = strlen(texto);
+    if (tlen == 0 || texto[tlen - 1] != '\n')
+    {
+        putchar('\n');
+    }
 
     // 3. Avisa al lector de teclado que debe volver a dibujar prompt + borrador
     ec->debe_redibujar = true;

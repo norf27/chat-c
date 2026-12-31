@@ -1,8 +1,8 @@
 #ifndef CONSOLA_H_INCLUDED
 #define CONSOLA_H_INCLUDED
-#ifndef _WIN32_WINNT
-#define _WIN32_WINNT 0x0600 //necesario para inet_pton en Windows (Vista+)
-#endif
+//#ifndef _WIN32_WINNT
+//#define _WIN32_WINNT 0x0600 //necesario para inet_pton en Windows (Vista+)
+//#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

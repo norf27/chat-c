@@ -1,13 +1,20 @@
 #include "server.h"
+#include "cifrado.h"
 #define RED     "\033[31m"
 #define GREEN   "\033[32m"
 #define RESET   "\033[0m"
 #define MENSAJE_INVALIDO 2
 #define MAX_NOMBRE 32
+#define MATAR_CONEXION 0
+#define ESPERANDO_CONFIRMACION 1
+#define ESPERANDO_NOMBRE 2
+#define CONFIRMADO 3
 typedef struct
 {
     char nombre[33];
     char ip[16];
+    int estadoActual; //0 recien conectado a sala de espera, 1 clave generada, 2 ok recibido, 3 confirmado con nombre
+    unsigned char claveAes[32];
 }Cliente; //para el algun momento mostrar los clientes o poder seguirlos un poco mejor
 
 typedef struct
@@ -23,15 +30,14 @@ static int obtenerHoraMinutoSegundo(char *buf, size_t tam);
 static int resolverMensaje(SOCKET mensajero, ArrayDinamico* listaSockets, ArrayDinamico* clientes);
 static void enviarAlResto(SOCKET mensajero, const char * msj, ArrayDinamico * listaSockets, ArrayDinamico * clientes);
 static void limpiar(ArrayDinamico * listaSockets);
-static void sacarNombre(const char * src, char * out);
 static int procesarComando(SOCKET mensajero, const char * msj, ArrayDinamico * listaSockets, ArrayDinamico* clientes);
-static void salaEspera(void * arg);
+static void *salaEspera(void * arg);
 static void limpiarTodo(ArrayDinamico * clientes, ArrayDinamico * listaSockets, ArrayDinamico * espera, ArrayDinamico * clientesEspera);
 int obtenerIpV4String(const struct sockaddr *addr, char *ipBuf, size_t tamBuf);
-static int validarConexion(SOCKET emisor, char * nombre);
 int comparar(void * wsa, void * socket);
-static void enviarAviso(const char * msj, ArrayDinamico * listaSockets);
-
+static void enviarAviso(const char * msj, ArrayDinamico * listaSockets, ArrayDinamico * clientes);
+static int enviarMensaje(const char* msj, SOCKET skt, ArrayDinamico * sockets, ArrayDinamico * clientes, int posEnviada);
+static int procesarSolicitudUnirse(SOCKET emisor, ArrayDinamico * sockets, ArrayDinamico * clientes);
 pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER; //lock porque va a haber 2 threads, 1 de sala de espera y 1  de reenvio de mensajes, los 2 usan el vector dinamico con la lista de sockets, asi no se chocan
 
 void iniciarServer(int puerto)
@@ -189,7 +195,7 @@ void iniciarServer(int puerto)
                     sacarPosVector(&clientes, i, &c);
                     char aviso[MAX_TAM_MSJ];
                     sprintf(aviso, "%s abandono el chat", c.nombre);
-                    enviarAviso(aviso, &listaSockets); //enviar aviso de que se fue
+                    enviarAviso(aviso, &listaSockets, &clientes); //enviar aviso de que se fue
                     pfds = (WSAPOLLFD *)listaSockets.info;
                     total = getSize(&listaSockets);
                     continue; //no incrementar i pq el ultimo elemento paso a la posicion i
@@ -240,7 +246,7 @@ static int mensajeValido(const char * msj)
     }
     return 1;
 }
-static int enviarMensaje(const char* msj, SOCKET skt)
+static int enviarMensaje(const char* msj, SOCKET skt, ArrayDinamico * sockets, ArrayDinamico * clientes, int posEnviada)
 {
     char msjFinal[MAX_TAM_MSJ];
     char hora[30];
@@ -249,6 +255,7 @@ static int enviarMensaje(const char* msj, SOCKET skt)
         printf("Mensaje invalido, no se puede enviar\n");
         return MENSAJE_INVALIDO;
     }
+    //formatear mensaje
     obtenerHoraMinutoSegundo(hora, 30);
     int n = snprintf(msjFinal, MAX_TAM_MSJ, "[%s]%s\n", hora, msj);
     if (n < 0 || n >= MAX_TAM_MSJ)
@@ -256,7 +263,16 @@ static int enviarMensaje(const char* msj, SOCKET skt)
         printf("Mensaje truncado o error de formato\n");
         return ERROR;
     }
-	if(send(skt, msjFinal, strlen(msjFinal), 0) < 0)
+    //buscar cliente
+    int pos = posEnviada < 0 ? getPos(sockets, &skt, comparar) : posEnviada; //si posEnviada es <0 significa no se la pos del cliente, buscala vos, sino ya la se (EJ: envio a todos secuencial desde enviar a todos, asi evito 2 vueltas)
+    if(pos == -1)
+        return ERROR;
+    Cliente c;
+    leerPosVector(clientes, pos, &c);
+    //cifrar
+    unsigned char msjCifrado[MAX_TAM_MSJ + 28];
+    int tamCifrado = aes_cifrar(c.claveAes, (unsigned char*)msjFinal, strlen(msjFinal), msjCifrado);
+	if(send(skt, (char*)msjCifrado, tamCifrado, 0) < 0)
     {
 		printf("Error al enviar mensaje\n");
 		return ERROR;
@@ -299,13 +315,23 @@ static int obtenerHoraMinutoSegundo(char *buf, size_t tam)
 
 static int resolverMensaje(SOCKET mensajero, ArrayDinamico* listaSockets, ArrayDinamico* clientes)
 {
-    char buf[MAX_TAM_MSJ];
+    char buf[MAX_TAM_MSJ + 28];
     int n = recv(mensajero, buf, MAX_TAM_MSJ - 1, 0);
-    if(n<=0)
+    if(n<=0) //error en recv
         return 0;
     buf[n] = '\0';
-    if(!procesarComando(mensajero, buf, listaSockets, clientes)) //si no es comando es un mensaje comun
-        enviarAlResto(mensajero, buf, listaSockets, clientes);
+    unsigned char texto[MAX_TAM_MSJ];
+    Cliente c;
+    int pos = getPos(listaSockets, &mensajero, comparar);
+    leerPosVector(clientes, pos, &c);
+    if(pos == -1) //error falopa, revisar, deberia siempre estar (checkear si hay algun bardo de concurrencia si hay error aca)
+        return 0;
+    int tamPlano = aes_descifrar(c.claveAes, (unsigned char*)buf, n, texto);
+    if(tamPlano <= 0 || tamPlano >= MAX_TAM_MSJ)
+        return 0;
+    texto[tamPlano] = '\0';
+    if(!procesarComando(mensajero, (char*)texto, listaSockets, clientes)) //si no es comando es un mensaje comun
+        enviarAlResto(mensajero, (char*)texto, listaSockets, clientes);
     return 1;
 
 }
@@ -314,26 +340,19 @@ static void enviarAlResto(SOCKET mensajero, const char * msj, ArrayDinamico * li
     WSAPOLLFD sacado;
     char msjFinal[MAX_TAM_MSJ];
     //buscar nombre de forma super ineficiente
-    int i;
-    //encontrar pos en vector de listaSockets
-    WSAPOLLFD tmp;
-    for(i = 0;i<getSize(listaSockets);i++)
-    {
-        leerPosVector(listaSockets, i, &tmp);
-        if(tmp.fd == mensajero)
-            break;
-    }
+    int i = getPos(listaSockets, &mensajero, comparar);
     Cliente cli;
     leerPosVector(clientes, i, &cli);
     snprintf(msjFinal, MAX_TAM_MSJ -1, "[%s] %s", cli.nombre, msj);
+    puts(msj);
     for(i = 1; i<getSize(listaSockets);i++) //arranca desde 1 pq el 0 es el servidor propio
     {
         leerPosVector(listaSockets, i, &sacado);
         if(sacado.fd == mensajero) //que no se lo mande a si mismo
             continue;
-        if(enviarMensaje(msjFinal, sacado.fd) == MENSAJE_INVALIDO)
+        if(enviarMensaje(msjFinal, sacado.fd, listaSockets, clientes, i) == MENSAJE_INVALIDO)
         {
-            enviarMensaje(RED "[servidor]El mensaje que quisiste enviar tenia un error"RESET, mensajero);
+            enviarMensaje(RED "[servidor]El mensaje que quisiste enviar tenia un error"RESET, mensajero, listaSockets, clientes, -1);
             break; //si es invalido no se lo voy a poder mandara nadie
         }
     }
@@ -358,7 +377,7 @@ static int procesarComando(SOCKET mensajero, const char * msj, ArrayDinamico * l
     {
         char rta[MAX_TAM_MSJ];
         snprintf(rta, MAX_TAM_MSJ, "[Servidor] En la sala hay %d participantes actualmente", getSize(listaSockets)-1); //-1 x el socket para interrumpir
-        enviarMensaje(rta, mensajero);
+        enviarMensaje(rta, mensajero, listaSockets, clientes, -1);
         return 1; //era un comando
     }
     if(strncmp(msj, "/list", 6) == 0) //devolver al que mando el mensaje las personas en la sala
@@ -372,7 +391,7 @@ static int procesarComando(SOCKET mensajero, const char * msj, ArrayDinamico * l
             strcat(rta, c.nombre);
             strcat(rta, "\\n");
         }
-        enviarMensaje(rta, mensajero);
+        enviarMensaje(rta, mensajero, listaSockets, clientes, -1);
         return 1; //era un comando
     }
     if(strncmp(msj, "/quit", 6) == 0)
@@ -385,14 +404,14 @@ static int procesarComando(SOCKET mensajero, const char * msj, ArrayDinamico * l
         sacarPosVector(listaSockets, pos, &tmp);
         char aviso[MAX_TAM_MSJ];
         sprintf(aviso, "%s abandono el chat", cli.nombre);
-        enviarAviso(aviso, listaSockets); //enviar aviso de que se fue
+        enviarAviso(aviso, listaSockets, clientes); //enviar aviso de que se fue
         closesocket(tmp.fd);
         return 1;
     }
     return 0;
 }
 
-static void salaEspera(void * arg)
+static void *salaEspera(void * arg)
 {
     //desempaquetar los datos recibidos por 1 struct
     DatosSalaEspera* datos = (DatosSalaEspera*)arg;
@@ -452,9 +471,10 @@ static void salaEspera(void * arg)
                 nuevo.revents = 0;
                 agregarVector(&espera, &nuevo); //agrego el socket a la lista de espera
                 Cliente cNuevo;
-                obtenerIpV4String(&cliente, cNuevo.ip, 16);
+                cNuevo.estadoActual = 0; //recien aceptado
+                obtenerIpV4String((struct sockaddr*)&cliente, cNuevo.ip, 16);
                 agregarVector(&clientesEspera, &cNuevo);
-                enviarMensaje("[Servidor] use /log nombre para iniciar sesion, el nombre es de maximo 32 caracteres", nuevoCliente);
+
             }
 
             eventos--;
@@ -485,10 +505,10 @@ static void salaEspera(void * arg)
                     Cliente cSacado;
                     char aux[33];
                     puts("mensaje recibido");
-                    int pasoConexion = validarConexion(pfds[i].fd, aux);
-                    if(!pasoConexion) //si no paso, sacarlo
+                    int pasoConexion = procesarSolicitudUnirse(pfds[i].fd, &espera, &clientesEspera);
+                    if(pasoConexion == MATAR_CONEXION) //si no paso, sacarlo
                     {
-                        enviarMensaje(RED "[Servidor] Intento de conexion invalido" RESET, pfds[i].fd);
+                        //enviarMensaje(RED "[Servidor] Intento de conexion invalido" RESET, pfds[i].fd);
                         closesocket(pfds[i].fd);
                         WSAPOLLFD sacado;
                         sacarPosVector(&espera, i, &sacado);
@@ -496,28 +516,36 @@ static void salaEspera(void * arg)
                         pfds = (WSAPOLLFD *)espera.info;
                         total = getSize(&espera);
                         continue; //el ultimo elemento ahora esta en i
+                    }/*
+                    if(pasoConexion == ESPERANDO_NOMBRE)
+                    {
+                        enviarMensaje("[Servidor] use /log nombre para iniciar sesion, el nombre es de maximo 32 caracteres", pfds[i].fd, &espera, &clientesEspera, i);
+                    }*/
+                    if(pasoConexion == CONFIRMADO)
+                    {
+                        //sacarlo del poll
+                        send(sktInterrumpir, "s", 2, 0);
+                        //si paso hay que sacarlo de aca de espera y ponerlo en el otro poll
+                        pthread_mutex_lock(&lock); //pido bloqueo el hilo de reenvio para poder ponerlo
+                        //agregarlo al vector del oto hilo
+                        WSAPOLLFD nuevo;
+                        nuevo.fd = pfds[i].fd;
+                        nuevo.events = POLLRDNORM;
+                        nuevo.revents = 0;
+                        agregarVector(listaSockets, &nuevo);
+                        enviarMensaje("[Servidor] Conexion exitosa, entrando al servidor", nuevo.fd, &espera, &clientesEspera, i);
+
+                        sacarPosVector(&clientesEspera, i, &cSacado); //sacar del de clientes de aca y agregar al del otro hilo
+                        agregarVector(clientes, &cSacado);
+                        pthread_mutex_unlock(&lock);//desbloqueo
+                        send(sktInterrumpir, "s", 2, 0);//aviso por si entro de vuelta a lectura
+                        //sacarlo del vecto de este
+                        WSAPOLLFD sacado;
+                        sacarPosVector(&espera, i, &sacado);
+
+                        pfds = (WSAPOLLFD *)espera.info;
+                        total = getSize(&espera);
                     }
-                    //sacarlo del poll
-                    enviarMensaje("sali", sktInterrumpir);
-                    //si paso hay que sacarlo de aca de espera y ponerlo en el otro poll
-                    pthread_mutex_lock(&lock); //pido bloqueo el hilo de reenvio para poder ponerlo
-                    //agregarlo al vector del oto hilo
-                    WSAPOLLFD nuevo;
-                    nuevo.fd = pfds[i].fd;
-                    nuevo.events = POLLRDNORM;
-                    nuevo.revents = 0;
-                    agregarVector(listaSockets, &nuevo);
-                    sacarPosVector(&clientesEspera, i, &cSacado); //sacar del de clientes de aca y agregar al del otro hilo
-                    strcpy(cSacado.nombre, aux); //agregar nombre si paso
-                    agregarVector(clientes, &cSacado);
-                    pthread_mutex_unlock(&lock);//desbloqueo
-                    enviarMensaje("sali", sktInterrumpir);//aviso por si entro de vuelta a lectura
-                    //sacarlo del vecto de este
-                    WSAPOLLFD sacado;
-                    sacarPosVector(&espera, i, &sacado);
-                    enviarMensaje("[Servidor] Conexion exitosa, entrando al servidor", nuevo.fd);
-                    pfds = (WSAPOLLFD *)espera.info;
-                    total = getSize(&espera);
                     continue;
                 }
             }
@@ -525,45 +553,7 @@ static void salaEspera(void * arg)
         }
     }
     limpiarTodo(clientes, listaSockets, &espera, &clientesEspera);
-}
-//TODO AGREGAR VALIDACION CON CRIPTOGRAFIA, por ahora es solo un /log nombre
-static int validarConexion(SOCKET emisor, char *nombre) //funcion x ahora con ia, rehacer dps
-{
-    char buf[MAX_TAM_MSJ];
-    int n = recv(emisor, buf, MAX_TAM_MSJ - 1, 0);
-    if (n <= 0)
-        return 0;
-    buf[n] = '\0';
-
-    /* Quitar '\r' o '\n' finales si el cliente envia salto de linea */
-    while (n > 0 && (buf[n - 1] == '\n' || buf[n - 1] == '\r'))
-    {
-        buf[--n] = '\0';
-    }
-
-    /* Debe empezar exactamente con "/log " (5 caracteres) */
-    const char prefijo[] = "/log ";
-    size_t lenPrefijo = sizeof(prefijo) - 1;
-    if (strncmp(buf, prefijo, lenPrefijo) != 0)
-        return 0;
-
-    const char *inicioNombre = buf + lenPrefijo;
-
-    /* Validar longitud: al menos 1 caracter y maximo 32 */
-    size_t lenNombre = strlen(inicioNombre);
-    if (lenNombre == 0 || lenNombre > MAX_NOMBRE)
-        return 0;
-
-    /* Verificar que no haya espacios extra ni caracteres de control */
-    for (size_t i = 0; i < lenNombre; i++)
-    {
-        unsigned char c = (unsigned char)inicioNombre[i];
-        if (c <= 32 || c == 127)
-            return 0;
-    }
-
-    memcpy(nombre, inicioNombre, lenNombre + 1);
-    return 1;
+    return NULL;
 }
 
 
@@ -591,7 +581,7 @@ int comparar(void * wsa, void * socket) //solo confiable para saber si son igual
     return w->fd == *s ? 0 : 1; //0 si son iguales, 1 sino
 }
 
-static void enviarAviso(const char * msj, ArrayDinamico * listaSockets)
+static void enviarAviso(const char * msj, ArrayDinamico * listaSockets, ArrayDinamico * clientes)
 {
     WSAPOLLFD sacado;
     char msjFinal[MAX_TAM_MSJ];
@@ -601,14 +591,100 @@ static void enviarAviso(const char * msj, ArrayDinamico * listaSockets)
     for(int i = 1; i<getSize(listaSockets);i++) //arranca desde 1 pq el 0 es el servidor propio
     {
         leerPosVector(listaSockets, i, &sacado);
-        if(enviarMensaje(msjFinal, sacado.fd) == MENSAJE_INVALIDO)
+        if(enviarMensaje(msjFinal, sacado.fd, listaSockets, clientes, i) == MENSAJE_INVALIDO)
         {
             break; //si es invalido no se lo voy a poder mandara nadie
         }
     }
 }
 
+/*
+    pasos:
+    1) recibir su clave de diffie hellman, si tiene algun error cerrar conexion
+    2) generar clave de diffie hellman, enviarsela
+    3) derivar secreto
+    4) generar clave
+    5) recibir "ok" escrito desde el cliente
+    6) si el ok esta bien entonces devuelvo 1
+*/
+//solo da algo no igual a 1 si hay que sacarlo (mensaje invalido, algo incorrecto)
+static int procesarSolicitudUnirse(SOCKET emisor, ArrayDinamico * sockets, ArrayDinamico * clientes)
+{
+    char msjRecibido[MAX_TAM_MSJ];
+    unsigned char *msjEnviar = NULL;
+    int tamMsj = recv(emisor, msjRecibido, MAX_TAM_MSJ - 1, 0);
+    if(tamMsj <= 0)
+        return MATAR_CONEXION;
+    msjRecibido[tamMsj] = '\0';
+    char textoPlano[MAX_TAM_MSJ];
 
+    int pos = getPos(sockets, &emisor, comparar);
+    Cliente c;
+    leerPosVector(clientes, pos, &c);
+    switch(c.estadoActual)
+    {
+        case 0: //recien se conecta, tiene que mandar una key valida
+            //tiene que ser una clave de DH lo que se recibio
+            EVP_PKEY * keyCliente = desempaquetarLlave((unsigned char*)msjRecibido, tamMsj);
+            if(!keyCliente) //si es invalida la llave
+                return MATAR_CONEXION;
+            EVP_PKEY * keyServidor = generarLlaveDH();
+            int tamMsjEnviar = empaquetarLlave(keyServidor, &msjEnviar);
+            send(emisor, msjEnviar, tamMsjEnviar, 0);
+            OPENSSL_free(msjEnviar);
+            size_t tamSec;
+            char * sec = derivarSecreto(keyServidor, keyCliente, &tamSec);
+            //ya use las llaves asi que las limpio
+            EVP_PKEY_free(keyServidor);
+            EVP_PKEY_free(keyCliente);
+            //generar clave y dps limpiar secreto
+            generarClave(sec, tamSec, c.claveAes);
+            OPENSSL_free(sec);
+            c.estadoActual = 1; //esperando el "ok"
+            pisarPos(clientes, pos, &c); //en c tengo una copia, pisar anterior con actual
+            return ESPERANDO_CONFIRMACION;
+        break;
+        case 1: //tiene que enviar un "ok" cifrado con la clave
+            int lenPlano = aes_descifrar(c.claveAes, msjRecibido, tamMsj, textoPlano);
+            if (lenPlano < 0 || lenPlano >= MAX_TAM_MSJ)
+                return MATAR_CONEXION;
+            textoPlano[lenPlano] = '\0';
+            if(strncmp(textoPlano, "ok", 3) != 0) //si el mensaje al descifrar no es ok
+                return MATAR_CONEXION;
+            c.estadoActual = 2; //ok recibido, esperando nombre
+            pisarPos(clientes, pos, &c);
+            return ESPERANDO_NOMBRE;
+        break;
+        case 2: //tenemos que descifrar y agarrar el nombre o matar la conexion si no es valido
+            if(!aes_descifrar(c.claveAes, msjRecibido, tamMsj, textoPlano))
+                return MATAR_CONEXION;
+            const char prefijo[] = "/log ";
+            size_t lenPrefijo = sizeof(prefijo) - 1;
+            if (strncmp(textoPlano, prefijo, lenPrefijo) != 0)
+                return MATAR_CONEXION; //no arrancaba con /log
+
+            const char *inicioNombre = textoPlano + lenPrefijo;
+
+            /* Validar longitud: al menos 1 caracter y maximo 32 */
+            size_t lenNombre = strlen(inicioNombre);
+            if (lenNombre == 0 || lenNombre > MAX_NOMBRE)
+                return MATAR_CONEXION;
+
+            /* Verificar que no haya espacios extra ni caracteres de control */
+            for (size_t i = 0; i < lenNombre; i++)
+            {
+                unsigned char c = (unsigned char)inicioNombre[i];
+                if (c <= 32 || c == 127)
+                    return MATAR_CONEXION;
+            }
+            c.estadoActual = 3;
+            memcpy(c.nombre, inicioNombre, lenNombre + 1);
+            pisarPos(clientes, pos, &c);
+            return CONFIRMADO;
+        break;
+    }
+    return MATAR_CONEXION;
+}
 
 
 

@@ -1,6 +1,5 @@
 #include "vectorDinamico.h"
 static int redimensionarSiEsNecesario(ArrayDinamico* vec);
-typedef int (*cmp)(void*, void*);
 int crearVector(ArrayDinamico* vec, size_t tamInfo, size_t capInicial)
 {
     if(capInicial == 0)
@@ -127,3 +126,14 @@ int getPos(ArrayDinamico * vec, void * buscado, cmp comparar)
     }
     return -1; //no lo encontro
 }
+
+int pisarPos(ArrayDinamico * vec, size_t pos, void * nuevo)
+{
+    if(pos < 0 || pos >= vec->cantActual)
+        return 0;
+    if(!vec->tamInfo)
+        return 0;
+    memcpy(vec->info + pos * vec->tamInfo, nuevo, vec->tamInfo);
+    return 1;
+}
+

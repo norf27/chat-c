@@ -13,10 +13,13 @@
 				<Option compiler="gcc" />
 				<Compiler>
 					<Add option="-g" />
+					<Add directory="C:/msys64/ucrt64/include" />
 				</Compiler>
 				<Linker>
 					<Add option="-Wl,-Bstatic -lwinpthread -Wl,-Bdynamic" />
+					<Add library="crypto" />
 					<Add library="ws2_32" />
+					<Add directory="C:/msys64/ucrt64/lib" />
 				</Linker>
 			</Target>
 			<Target title="Release">
@@ -36,6 +39,10 @@
 		<Compiler>
 			<Add option="-Wall" />
 		</Compiler>
+		<Unit filename="cifrado.c">
+			<Option compilerVar="CC" />
+		</Unit>
+		<Unit filename="cifrado.h" />
 		<Unit filename="cliente.c">
 			<Option compilerVar="CC" />
 		</Unit>
