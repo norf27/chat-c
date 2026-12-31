@@ -131,14 +131,19 @@ static int mensajeValido(char * msj)
 }
 static int enviarMensaje(char *msj, SOCKET skt, unsigned char * claveAes)
 {
-    char cifrado[MAX_TAM_MSJ + 28];
+    unsigned char cifrado[MAX_TAM_MSJ + 28];
     if(!mensajeValido(msj) || skt == INVALID_SOCKET)
     {
         printf("Mensaje invalido, no se puede enviar\n");
         return ERROR;
     }
-    int tamCifrado = aes_cifrar(claveAes, msj, strlen(msj), cifrado);
-    if(send(skt, cifrado, tamCifrado, 0) == SOCKET_ERROR)
+    int tamCifrado = aes_cifrar(claveAes, (unsigned char *)msj, (int)strlen(msj), cifrado);
+    if (tamCifrado <= 0)
+    {
+        printf("Error al cifrar mensaje\n");
+        return ERROR;
+    }
+    if (enviar_frame(skt, cifrado, (uint32_t)tamCifrado) != 0)
     {
         printf("Error al enviar mensaje\n");
         return ERROR;
@@ -148,8 +153,8 @@ static int enviarMensaje(char *msj, SOCKET skt, unsigned char * claveAes)
 static int recibirMensaje(SOCKET skt, char* msjOut, const unsigned char * clave)
 {
     unsigned char mensaje[MAX_TAM_MSJ + 28];
-    int recv_size = recv(skt, (char *)mensaje, sizeof(mensaje), 0);
-    if (recv_size == SOCKET_ERROR || recv_size == 0)
+    uint32_t lenFrame = 0;
+    if (recibir_frame(skt, mensaje, sizeof(mensaje), &lenFrame) != 0 || lenFrame == 0)
     {
         printf(RED "Recepcion fallida\n" RESET);
         conectado = 0;
@@ -157,7 +162,7 @@ static int recibirMensaje(SOCKET skt, char* msjOut, const unsigned char * clave)
     }
 
     unsigned char textoPlano[MAX_TAM_MSJ];
-    int tamPlano = aes_descifrar(clave, mensaje, recv_size, textoPlano);
+    int tamPlano = aes_descifrar(clave, mensaje, (int)lenFrame, textoPlano);
     if (tamPlano < 0 || tamPlano >= MAX_TAM_MSJ)
     {
         return 0;
@@ -276,7 +281,7 @@ int usarCliente(int puerto, char* ipServer)
     //enviar el ok cifrado
     enviarMensaje("ok", skt, clave);
     printf(GREEN "conexion exitosa, entrando a sala de espera del servidor: %s\n" RESET "use /quit para salir\n", ipServer);
-    strncpy(args.clave, clave, 32);
+    memcpy(args.clave, clave, 32);
     //crear thread para recibir mensajes
     if (pthread_create(&id, NULL, recibirYMostrar, &args) != 0) //recibe: variable para almacenar el id, atributos(null es default), funcion a ejecutar y un puntero a algo que recibe como argumento
     {

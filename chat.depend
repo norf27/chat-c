@@ -30,11 +30,11 @@
 	<pthread.h>
 	"vectorDinamico.h"
 
-1798692896 source:c:\users\niorf\desktop\chat\chat\server.c
+1798697601 source:c:\users\niorf\desktop\chat\chat\server.c
 	"server.h"
 	"cifrado.h"
 
-1798692260 source:c:\users\niorf\desktop\chat\chat\cliente.c
+1798697408 source:c:\users\niorf\desktop\chat\chat\cliente.c
 	"cliente.h"
 	"cifrado.h"
 

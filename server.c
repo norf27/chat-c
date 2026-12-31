@@ -273,11 +273,11 @@ static int enviarMensaje(const char* msj, SOCKET skt, ArrayDinamico * sockets, A
     //cifrar
     unsigned char msjCifrado[MAX_TAM_MSJ + 28];
     int tamCifrado = aes_cifrar(c.claveAes, (unsigned char*)msjFinal, strlen(msjFinal), msjCifrado);
-	if(send(skt, (char*)msjCifrado, tamCifrado, 0) < 0)
+	if(enviar_frame(skt, msjCifrado, (uint32_t)tamCifrado) != 0)
     {
-		printf("Error al enviar mensaje\n");
-		return ERROR;
-	}
+        printf("Error al enviar mensaje\n");
+        return ERROR;
+    }
 	printf("Mensaje enviado exitosamente\n");
     return EXITO;
 }
@@ -316,25 +316,28 @@ static int obtenerHoraMinutoSegundo(char *buf, size_t tam)
 
 static int resolverMensaje(SOCKET mensajero, ArrayDinamico* listaSockets, ArrayDinamico* clientes)
 {
-    char buf[MAX_TAM_MSJ + 28];
-    int n = recv(mensajero, buf, MAX_TAM_MSJ - 1, 0);
-    if(n<=0) //error en recv
+    unsigned char buf[MAX_TAM_MSJ + 28];
+    uint32_t lenFrame = 0;
+    if (recibir_frame(mensajero, buf, sizeof(buf), &lenFrame) != 0 || lenFrame == 0) //error o cierre en frame
         return 0;
-    buf[n] = '\0';
-    unsigned char texto[MAX_TAM_MSJ];
-    Cliente c;
+
     int pos = getPos(listaSockets, &mensajero, comparar);
-    leerPosVector(clientes, pos, &c);
-    if(pos == -1) //error falopa, revisar, deberia siempre estar (checkear si hay algun bardo de concurrencia si hay error aca)
+    if(pos == -1) //error falopa, revisar, deberia siempre estar
         return 0;
-    int tamPlano = aes_descifrar(c.claveAes, (unsigned char*)buf, n, texto);
+
+    Cliente c;
+    leerPosVector(clientes, pos, &c);
+
+    unsigned char texto[MAX_TAM_MSJ];
+    int tamPlano = aes_descifrar(c.claveAes, buf, (int)lenFrame, texto);
     if(tamPlano <= 0 || tamPlano >= MAX_TAM_MSJ)
         return 0;
-    texto[tamPlano] = '\0';
-    if(!procesarComando(mensajero, (char*)texto, listaSockets, clientes)) //si no es comando es un mensaje comun
-        enviarAlResto(mensajero, (char*)texto, listaSockets, clientes);
-    return 1;
 
+    texto[tamPlano] = '\0';
+    if(!procesarComando(mensajero, (char*)texto, listaSockets, clientes)) // si no es comando es un mensaje comun
+        enviarAlResto(mensajero, (char*)texto, listaSockets, clientes);
+
+    return 1;
 }
 static void enviarAlResto(SOCKET mensajero, const char * msj, ArrayDinamico * listaSockets, ArrayDinamico * clientes)
 {
@@ -622,7 +625,7 @@ static int procesarSolicitudUnirse(SOCKET emisor, ArrayDinamico * sockets, Array
     {
         case 0: //recien se conecta, tiene que mandar una key valida
             unsigned char pub_cliente_raw[DH_RAW_LEN];
-
+            puts("esperando key...");
             uint32_t len_recibido = 0;
             //recibir datos crudos en binario
             if(recibir_frame(emisor, pub_cliente_raw, sizeof(pub_cliente_raw), &len_recibido) != 0 || len_recibido != DH_RAW_LEN)
@@ -661,46 +664,50 @@ static int procesarSolicitudUnirse(SOCKET emisor, ArrayDinamico * sockets, Array
             //pasar de estado
             c.estadoActual = 1;
             pisarPos(clientes, pos, &c);
+
             return ESPERANDO_CONFIRMACION;
         break;
         case 1: //tiene que enviar un "ok" cifrado con la clave
-            int tamMsj = recv(emisor, msjRecibido, MAX_TAM_MSJ - 1, 0);
-            if(tamMsj <= 0)
+            puts("esperando ok...");
+            uint32_t lenFrame = 0;
+            if (recibir_frame(emisor, (unsigned char *)msjRecibido, sizeof(msjRecibido), &lenFrame) != 0)
                 return MATAR_CONEXION;
-            msjRecibido[tamMsj] = '\0';
-            char textoPlano[MAX_TAM_MSJ];
-            int lenPlano = aes_descifrar(c.claveAes, msjRecibido, tamMsj, textoPlano);
+
+            unsigned char textoPlano[MAX_TAM_MSJ];
+            int lenPlano = aes_descifrar(c.claveAes, (unsigned char *)msjRecibido, (int)lenFrame, textoPlano);
             if (lenPlano < 0 || lenPlano >= MAX_TAM_MSJ)
                 return MATAR_CONEXION;
             textoPlano[lenPlano] = '\0';
-            if(strncmp(textoPlano, "ok", 3) != 0) //si el mensaje al descifrar no es ok
+
+            if (strncmp((char *)textoPlano, "ok", 3) != 0)
                 return MATAR_CONEXION;
-            c.estadoActual = 2; //ok recibido, esperando nombre
+
+            c.estadoActual = 2;
             pisarPos(clientes, pos, &c);
             return ESPERANDO_NOMBRE;
         break;
         case 2: //tenemos que descifrar y agarrar el nombre o matar la conexion si no es valido
-            tamMsj = recv(emisor, msjRecibido, sizeof(msjRecibido), 0);
-            if(tamMsj <= 0)
+            puts("esperando nombre...");
+            lenFrame = 0;
+            if (recibir_frame(emisor, (unsigned char *)msjRecibido, sizeof(msjRecibido), &lenFrame) != 0 || lenFrame == 0)
                 return MATAR_CONEXION;
 
-            lenPlano = aes_descifrar(c.claveAes, (unsigned char *)msjRecibido, tamMsj, (unsigned char *)textoPlano);
-            if(lenPlano <= 0 || lenPlano >= MAX_TAM_MSJ)
+            lenPlano = aes_descifrar(c.claveAes, (unsigned char *)msjRecibido, (int)lenFrame, textoPlano);
+            if (lenPlano <= 0 || lenPlano >= MAX_TAM_MSJ)
                 return MATAR_CONEXION;
             textoPlano[lenPlano] = '\0';
 
             const char prefijo[] = "/log ";
             size_t lenPrefijo = sizeof(prefijo) - 1;
-            if(strncmp(textoPlano, prefijo, lenPrefijo) != 0)
+            if (strncmp((char *)textoPlano, prefijo, lenPrefijo) != 0)
                 return MATAR_CONEXION;
 
-            const char *inicioNombre = textoPlano + lenPrefijo;
+            const char *inicioNombre = (char *)textoPlano + lenPrefijo;
             size_t lenNombre = strlen(inicioNombre);
             if (lenNombre == 0 || lenNombre > MAX_NOMBRE)
                 return MATAR_CONEXION;
 
-            for(size_t i = 0; i < lenNombre; i++)
-            {
+            for (size_t i = 0; i < lenNombre; i++) {
                 unsigned char ch = (unsigned char)inicioNombre[i];
                 if (ch <= 32 || ch == 127)
                     return MATAR_CONEXION;
