@@ -267,7 +267,7 @@ class SocketServer
       if (mensajero == "Servidor") {
         controlador.agregarAviso(plano);
       } else {
-        controlador.agregarMensaje(false, "$mensajero: $plano", hora);
+        controlador.agregarMensaje(false, "$mensajero\n$plano", hora);
       }
     }
 
@@ -503,7 +503,9 @@ Future<void> enviarFrame(Socket socket, Uint8List payload) async
     socket.add(frame); //agrega al socket
     await socket.flush(); //espera hasta que ya este vacio el socket
   }
-Uint8List cifrarTextoAesGcm(Uint8List claveAes, String texto, {List<int>? aad}) {
+
+Uint8List cifrarTextoAesGcm(Uint8List claveAes, String texto, {List<int>? aad}) 
+{
   final aes = AES(claveAes);
   try {
     final gcm = aes.gcm(); // nonceSize: 12, tagSize: 16 por defecto
