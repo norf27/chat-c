@@ -11,7 +11,7 @@
 	"server.h"
 	"consola.h"
 
-1796857197 c:\users\niorf\desktop\chat\chat\cliente.h
+1798679163 c:\users\niorf\desktop\chat\chat\cliente.h
 	<winsock2.h>
 	<windows.h>
 	<ws2tcpip.h>
@@ -20,7 +20,7 @@
 	<pthread.h>
 	<stdbool.h>
 
-1796855232 c:\users\niorf\desktop\chat\chat\server.h
+1798679163 c:\users\niorf\desktop\chat\chat\server.h
 	<winsock2.h>
 	<windows.h>
 	<ws2tcpip.h>
@@ -30,18 +30,18 @@
 	<pthread.h>
 	"vectorDinamico.h"
 
-1798675194 source:c:\users\niorf\desktop\chat\chat\server.c
+1798692896 source:c:\users\niorf\desktop\chat\chat\server.c
 	"server.h"
 	"cifrado.h"
 
-1798676284 source:c:\users\niorf\desktop\chat\chat\cliente.c
+1798692260 source:c:\users\niorf\desktop\chat\chat\cliente.c
 	"cliente.h"
 	"cifrado.h"
 
 1796856944 source:c:\users\niorf\desktop\chat\chat\consola.c
 	"consola.h"
 
-1796856986 c:\users\niorf\desktop\chat\chat\consola.h
+1798679163 c:\users\niorf\desktop\chat\chat\consola.h
 	<stdio.h>
 	<stdlib.h>
 	<string.h>
@@ -1146,13 +1146,15 @@
 
 1781096338 c:\msys64\ucrt64\include\pthread_unistd.h
 
-1798664777 c:\users\niorf\desktop\chat\chat\cifrado.h
+1798692513 c:\users\niorf\desktop\chat\chat\cifrado.h
 	<openssl/evp.h>
 	<openssl/core_names.h>
 	<openssl/bn.h>
 	<openssl/rand.h>
 	<openssl/kdf.h>
 	<openssl/x509.h>
+	<winsock2.h>
+	<openssl/param_build.h>
 
 1781053611 c:\msys64\ucrt64\include\openssl\evp.h
 	<openssl/macros.h>
@@ -1526,6 +1528,10 @@
 1781053611 c:\msys64\ucrt64\include\openssl\conftypes.h
 	<openssl/conf.h>
 
-1798665413 source:c:\users\niorf\desktop\chat\chat\cifrado.c
+1798692515 source:c:\users\niorf\desktop\chat\chat\cifrado.c
 	"cifrado.h"
+
+1781053611 c:\msys64\ucrt64\include\openssl\param_build.h
+	<openssl/params.h>
+	<openssl/types.h>
 

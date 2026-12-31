@@ -38,6 +38,7 @@ int comparar(void * wsa, void * socket);
 static void enviarAviso(const char * msj, ArrayDinamico * listaSockets, ArrayDinamico * clientes);
 static int enviarMensaje(const char* msj, SOCKET skt, ArrayDinamico * sockets, ArrayDinamico * clientes, int posEnviada);
 static int procesarSolicitudUnirse(SOCKET emisor, ArrayDinamico * sockets, ArrayDinamico * clientes);
+int enviar_clave_publica_dh(SOCKET skt, EVP_PKEY **out_key_priv_pub);
 pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER; //lock porque va a haber 2 threads, 1 de sala de espera y 1  de reenvio de mensajes, los 2 usan el vector dinamico con la lista de sockets, asi no se chocan
 
 void iniciarServer(int puerto)
@@ -612,11 +613,7 @@ static int procesarSolicitudUnirse(SOCKET emisor, ArrayDinamico * sockets, Array
 {
     char msjRecibido[MAX_TAM_MSJ];
     unsigned char *msjEnviar = NULL;
-    int tamMsj = recv(emisor, msjRecibido, MAX_TAM_MSJ - 1, 0);
-    if(tamMsj <= 0)
-        return MATAR_CONEXION;
-    msjRecibido[tamMsj] = '\0';
-    char textoPlano[MAX_TAM_MSJ];
+
 
     int pos = getPos(sockets, &emisor, comparar);
     Cliente c;
@@ -624,27 +621,54 @@ static int procesarSolicitudUnirse(SOCKET emisor, ArrayDinamico * sockets, Array
     switch(c.estadoActual)
     {
         case 0: //recien se conecta, tiene que mandar una key valida
-            //tiene que ser una clave de DH lo que se recibio
-            EVP_PKEY * keyCliente = desempaquetarLlave((unsigned char*)msjRecibido, tamMsj);
-            if(!keyCliente) //si es invalida la llave
+            unsigned char pub_cliente_raw[DH_RAW_LEN];
+
+            uint32_t len_recibido = 0;
+            //recibir datos crudos en binario
+            if(recibir_frame(emisor, pub_cliente_raw, sizeof(pub_cliente_raw), &len_recibido) != 0 || len_recibido != DH_RAW_LEN)
+            {
                 return MATAR_CONEXION;
-            EVP_PKEY * keyServidor = generarLlaveDH();
-            int tamMsjEnviar = empaquetarLlave(keyServidor, &msjEnviar);
-            send(emisor, msjEnviar, tamMsjEnviar, 0);
-            OPENSSL_free(msjEnviar);
-            size_t tamSec;
-            char * sec = derivarSecreto(keyServidor, keyCliente, &tamSec);
-            //ya use las llaves asi que las limpio
-            EVP_PKEY_free(keyServidor);
-            EVP_PKEY_free(keyCliente);
-            //generar clave y dps limpiar secreto
-            generarClave(sec, tamSec, c.claveAes);
+            }
+
+            //convertir los datos crudos a una llave EVP_PKEY
+            EVP_PKEY *key_cliente = dh_raw256_a_pub_key(pub_cliente_raw);
+            if (!key_cliente)
+            {
+                return MATAR_CONEXION;
+            }
+
+            //generar llave del servidor, pasarla a crudo y enviarla
+            EVP_PKEY *key_servidor = NULL;
+            if(enviar_clave_publica_dh(emisor, &key_servidor) != 0)
+            {
+                EVP_PKEY_free(key_cliente);
+                return MATAR_CONEXION;
+            }
+
+            //derivar secreto compartido
+            size_t tam_sec = 0;
+            char *sec = derivarSecreto(key_servidor, key_cliente, &tam_sec);
+            EVP_PKEY_free(key_servidor);
+            EVP_PKEY_free(key_cliente);
+
+            if (!sec)
+            {
+                return MATAR_CONEXION;
+            }
+            //generar clave
+            generarClave(sec, tam_sec, c.claveAes);
             OPENSSL_free(sec);
-            c.estadoActual = 1; //esperando el "ok"
-            pisarPos(clientes, pos, &c); //en c tengo una copia, pisar anterior con actual
+            //pasar de estado
+            c.estadoActual = 1;
+            pisarPos(clientes, pos, &c);
             return ESPERANDO_CONFIRMACION;
         break;
         case 1: //tiene que enviar un "ok" cifrado con la clave
+            int tamMsj = recv(emisor, msjRecibido, MAX_TAM_MSJ - 1, 0);
+            if(tamMsj <= 0)
+                return MATAR_CONEXION;
+            msjRecibido[tamMsj] = '\0';
+            char textoPlano[MAX_TAM_MSJ];
             int lenPlano = aes_descifrar(c.claveAes, msjRecibido, tamMsj, textoPlano);
             if (lenPlano < 0 || lenPlano >= MAX_TAM_MSJ)
                 return MATAR_CONEXION;
@@ -656,27 +680,32 @@ static int procesarSolicitudUnirse(SOCKET emisor, ArrayDinamico * sockets, Array
             return ESPERANDO_NOMBRE;
         break;
         case 2: //tenemos que descifrar y agarrar el nombre o matar la conexion si no es valido
-            if(!aes_descifrar(c.claveAes, msjRecibido, tamMsj, textoPlano))
+            tamMsj = recv(emisor, msjRecibido, sizeof(msjRecibido), 0);
+            if(tamMsj <= 0)
                 return MATAR_CONEXION;
+
+            lenPlano = aes_descifrar(c.claveAes, (unsigned char *)msjRecibido, tamMsj, (unsigned char *)textoPlano);
+            if(lenPlano <= 0 || lenPlano >= MAX_TAM_MSJ)
+                return MATAR_CONEXION;
+            textoPlano[lenPlano] = '\0';
+
             const char prefijo[] = "/log ";
             size_t lenPrefijo = sizeof(prefijo) - 1;
-            if (strncmp(textoPlano, prefijo, lenPrefijo) != 0)
-                return MATAR_CONEXION; //no arrancaba con /log
+            if(strncmp(textoPlano, prefijo, lenPrefijo) != 0)
+                return MATAR_CONEXION;
 
             const char *inicioNombre = textoPlano + lenPrefijo;
-
-            /* Validar longitud: al menos 1 caracter y maximo 32 */
             size_t lenNombre = strlen(inicioNombre);
             if (lenNombre == 0 || lenNombre > MAX_NOMBRE)
                 return MATAR_CONEXION;
 
-            /* Verificar que no haya espacios extra ni caracteres de control */
-            for (size_t i = 0; i < lenNombre; i++)
+            for(size_t i = 0; i < lenNombre; i++)
             {
-                unsigned char c = (unsigned char)inicioNombre[i];
-                if (c <= 32 || c == 127)
+                unsigned char ch = (unsigned char)inicioNombre[i];
+                if (ch <= 32 || ch == 127)
                     return MATAR_CONEXION;
             }
+
             c.estadoActual = 3;
             memcpy(c.nombre, inicioNombre, lenNombre + 1);
             pisarPos(clientes, pos, &c);
@@ -686,7 +715,34 @@ static int procesarSolicitudUnirse(SOCKET emisor, ArrayDinamico * sockets, Array
     return MATAR_CONEXION;
 }
 
+int enviar_clave_publica_dh(SOCKET skt, EVP_PKEY **out_key_priv_pub)
+{
+    EVP_PKEY *key_servidor = generarLlaveDH();
+    if(!key_servidor)
+    {
+        printf("Error generando clave DH del servidor\n");
+        return -1;
+    }
 
+    unsigned char pub_raw[DH_RAW_LEN];
+    if(!dh_pub_a_raw256(key_servidor, pub_raw)) {
+        printf("Error convirtiendo EVP_PKEY a raw de 256 bytes\n");
+        EVP_PKEY_free(key_servidor);
+        return -1;
+    }
+
+    //enviar con eso de mandar x partes
+    if(enviar_frame(skt, pub_raw, DH_RAW_LEN) != 0)
+    {
+        fprintf(stderr, "Error enviando clave publica DH por socket\n");
+        EVP_PKEY_free(key_servidor);
+        return -1;
+    }
+
+    //guardar key del servidor para derivar secreto
+    *out_key_priv_pub = key_servidor;
+    return 0;
+}
 
 
 

@@ -166,3 +166,169 @@ int aes_descifrar(const unsigned char *key, const unsigned char *pkt, int pkt_le
     return plaintext_len;
 
 }
+
+int enviar_frame(SOCKET skt, const unsigned char *buf, uint32_t len)
+{
+    //la idea aca es que si yo le quiero enviar n bytes de una, capaz salen n - x y dps llegan los x por su cuenta
+    //si ya se cuanto voy a enviar y recibir puedo hacer una espera y ver de recibir todos
+    uint32_t net_len = htonl(len); //pasar tamaño a big endian
+    size_t sent = 0; //contador de bytes enviados x el bucle
+    const char *hdr = (const char *)&net_len; //puntero a len pero como char
+    while(sent < sizeof(net_len)) //loop que va a enviar los 4 bytes de len (cabecera)
+    {
+        int n = send(skt, hdr + sent, (int)(sizeof(net_len) - sent), 0);//manda x socket
+        if (n <= 0) return -1;
+        sent += (size_t)n;
+    }
+    sent = 0;
+    while(sent < len) //enviar el cuerpo en si
+    {
+        int n = send(skt, (const char *)buf + sent, (int)(len - sent), 0);
+        if (n <= 0) return -1;
+        sent += (size_t)n;
+    }
+    return 0;
+}
+
+int recv_exacto(SOCKET skt, unsigned char *buf, size_t len)
+{ //hacer lo mismo que para enviar pero inverso
+    size_t total = 0;
+    while(total < len)
+    {
+        int n = recv(skt, (char *)buf + total, (int)(len - total), 0);
+        if(n <= 0)
+            return -1;
+        total += (size_t)n;
+    }
+    return 0;
+}
+
+int recibir_frame(SOCKET skt, unsigned char *buf, size_t cap, uint32_t *out_len)
+{
+    uint32_t net_len = 0;
+    if(recv_exacto(skt, (unsigned char *)&net_len, sizeof(net_len)) != 0)//recibir los 4 bytes de cabecera
+        return -1;
+    uint32_t len = ntohl(net_len);
+    if(len == 0 || len > cap)
+        return -1;
+    if(recv_exacto(skt, buf, len) != 0) //recibir el cuerpo del mensaje
+        return -1;
+    *out_len = len;
+    return 0;
+}
+//de aca para abajo gtp, usa goto horrible y todo
+// Exporta la clave publica DH del servidor como 256 bytes big-endian (con ceros a la izquierda)
+int dh_pub_a_raw256(EVP_PKEY *key, unsigned char out[DH_RAW_LEN])
+{
+    BIGNUM *pub = NULL;
+    if(!EVP_PKEY_get_bn_param(key, OSSL_PKEY_PARAM_PUB_KEY, &pub) || pub == NULL)
+    {
+        return 0;
+    }
+    int nbytes = BN_num_bytes(pub);
+    if (nbytes < 0 || nbytes > DH_RAW_LEN)
+    {
+        BN_free(pub);
+        return 0;
+    }
+    memset(out, 0, DH_RAW_LEN);
+    BN_bn2bin(pub, out + (DH_RAW_LEN - nbytes));
+    BN_free(pub);
+    return 1;
+}
+
+// Reconstruye un EVP_PKEY publico DH ffdhe2048 desde 256 bytes big-endian
+EVP_PKEY *dh_raw256_a_pub_key(const unsigned char raw[DH_RAW_LEN])
+{
+    BIGNUM *pub = BN_bin2bn(raw, DH_RAW_LEN, NULL);
+    if (!pub) return NULL;
+
+    OSSL_PARAM_BLD *bld = OSSL_PARAM_BLD_new();
+    OSSL_PARAM *params = NULL;
+    EVP_PKEY_CTX *ctx = NULL;
+    EVP_PKEY *pkey = NULL;
+
+    if (!bld) goto cleanup;
+    if (!OSSL_PARAM_BLD_push_utf8_string(bld, OSSL_PKEY_PARAM_GROUP_NAME, "ffdhe2048", 0)) goto cleanup;
+    if (!OSSL_PARAM_BLD_push_BN(bld, OSSL_PKEY_PARAM_PUB_KEY, pub)) goto cleanup;
+
+    params = OSSL_PARAM_BLD_to_param(bld);
+    if (!params) goto cleanup;
+
+    ctx = EVP_PKEY_CTX_new_from_name(NULL, "DH", NULL);
+    if (!ctx) goto cleanup;
+    if (EVP_PKEY_fromdata_init(ctx) <= 0) goto cleanup;
+    if (EVP_PKEY_fromdata(ctx, &pkey, EVP_PKEY_PUBLIC_KEY, params) <= 0) {
+        pkey = NULL;
+    }
+
+cleanup:
+    OSSL_PARAM_free(params);
+    OSSL_PARAM_BLD_free(bld);
+    EVP_PKEY_CTX_free(ctx);
+    BN_free(pub);
+    return pkey;
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

@@ -219,27 +219,61 @@ int usarCliente(int puerto, char* ipServer)
         return ERROR;
     }
     //inicia parte DH
-    EVP_PKEY * keyCliente = generarLlaveDH(); //crear llave propia
-    unsigned char *msjEnviar = NULL;
-    int tamMsjEnviar = empaquetarLlave(keyCliente, &msjEnviar); //empaquetar llave
-    send(skt, msjEnviar, tamMsjEnviar, 0); //enviarsela
-    OPENSSL_free(msjEnviar);
-    int tamMsj = recv(skt, mensaje, MAX_TAM_MSJ - 1, 0); //esperar rta
-    EVP_PKEY * keyServidor = desempaquetarLlave((unsigned char*)mensaje, tamMsj); //desempaquetar rta
+    EVP_PKEY *keyCliente = generarLlaveDH();// crear llave propia
+    if(!keyCliente)
+    {
+        puts(RED "Error al generar llave DH del cliente" RESET);
+        return 0;
+    }
+
+    unsigned char pubClienteRaw[DH_RAW_LEN];
+    if (!dh_pub_a_raw256(keyCliente, pubClienteRaw)) //pasar llave a binario
+    {
+        puts(RED "Error al exportar llave publica DH a raw" RESET);
+        EVP_PKEY_free(keyCliente);
+        return 0;
+    }
+    //enviar llave en forma binaria
+    if(enviar_frame(skt, pubClienteRaw, DH_RAW_LEN) != 0)
+    {
+        puts(RED "Error al enviar llave publica DH" RESET);
+        EVP_PKEY_free(keyCliente);
+        return 0;
+    }
+
+    unsigned char pubServidorRaw[DH_RAW_LEN];
+    uint32_t tamRta = 0;
+    if(recibir_frame(skt, pubServidorRaw, sizeof(pubServidorRaw), &tamRta) != 0 || tamRta != DH_RAW_LEN) //recibir llave raw
+    {
+        puts(RED "Error al recibir llave publica DH del servidor" RESET);
+        EVP_PKEY_free(keyCliente);
+        return 0;
+    }
+
+    EVP_PKEY *keyServidor = dh_raw256_a_pub_key(pubServidorRaw); //convertir raw a llave recibida
     if(!keyServidor)
     {
         puts(RED "Error al iniciar conexion cifrada" RESET);
+        EVP_PKEY_free(keyCliente);
         return 0;
     }
-    size_t tamSec;
-    char * sec = derivarSecreto(keyCliente, keyServidor, &tamSec);
+
+    size_t tamSec = 0;
+    char *sec = derivarSecreto(keyCliente, keyServidor, &tamSec);
     //ya use las llaves asi que las limpio
     EVP_PKEY_free(keyServidor);
     EVP_PKEY_free(keyCliente);
+    if(!sec)
+    {
+        puts(RED "Error al derivar secreto compartido" RESET);
+        return 0;
+    }
+
     //generar clave y dps limpiar secreto
     generarClave(sec, tamSec, clave);
     OPENSSL_free(sec);
-    //ahora ya tenemos generada la clave
+
+    //enviar el ok cifrado
     enviarMensaje("ok", skt, clave);
     printf(GREEN "conexion exitosa, entrando a sala de espera del servidor: %s\n" RESET "use /quit para salir\n", ipServer);
     strncpy(args.clave, clave, 32);

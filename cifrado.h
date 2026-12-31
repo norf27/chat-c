@@ -6,6 +6,9 @@
 #include <openssl/rand.h>
 #include <openssl/kdf.h>
 #include <openssl/x509.h>
+#include <winsock2.h>
+#include <openssl/param_build.h>
+#define DH_RAW_LEN 256 // ffdhe2048
 /*
     EVP_PKEY contiene info sobre la/las llaves en cualquier algoritmo
     EVP_PKEY_CTX contiene info sobre el contexto
@@ -44,5 +47,12 @@ int generarClave(const unsigned char *sec, size_t sec_len, unsigned char *aes_ke
 
 int aes_cifrar(const unsigned char *key, const unsigned char *msg, int msg_len, unsigned char *out);
 int aes_descifrar(const unsigned char *key, const unsigned char *pkt, int pkt_len, unsigned char *out);
+
+int enviar_frame(SOCKET skt, const unsigned char *buf, uint32_t len);
+int recv_exacto(SOCKET skt, unsigned char *buf, size_t len);
+int recibir_frame(SOCKET skt, unsigned char *buf, size_t cap, uint32_t *out_len);
+int dh_pub_a_raw256(EVP_PKEY *key, unsigned char out[DH_RAW_LEN]);
+EVP_PKEY *dh_raw256_a_pub_key(const unsigned char raw[DH_RAW_LEN]);
+
 
 #endif // CIFRADO_H_INCLUDED
