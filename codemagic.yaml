@@ -3,14 +3,14 @@ workflows:
     name: Sahur Server iOS IPA
     instance_type: mac_mini_m2
     max_build_duration: 60
+    integrations:
+      app_store_connect: TU_INTEGRACION_ASC # Nombre de tu integración en Codemagic
     environment:
       flutter: stable
       xcode: latest
       cocoapods: default
       vars:
         BUNDLE_ID: "com.example.sahurServer" # Reemplazá por tu Bundle ID real
-      integrations:
-        app_store_connect: TU_INTEGRACION_ASC # Nombre de tu integración en Codemagic
     scripts:
       - name: Configurar firma de código en Xcode
         script: |
