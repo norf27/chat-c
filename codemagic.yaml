@@ -1,20 +1,13 @@
 workflows:
-  ios-release:
-    name: Sahur Server iOS IPA
+  ios-unsigned:
+    name: Sahur Server iOS IPA (Sin firma)
     instance_type: mac_mini_m2
     max_build_duration: 60
-    integrations:
-      app_store_connect: TU_INTEGRACION_ASC # Nombre de tu integración en Codemagic
     environment:
       flutter: stable
       xcode: latest
       cocoapods: default
-      vars:
-        BUNDLE_ID: "com.example.sahurServer" # Reemplazá por tu Bundle ID real
     scripts:
-      - name: Configurar firma de código en Xcode
-        script: |
-          xcode-project use-profiles
       - name: Instalar dependencias de Flutter
         script: |
           flutter pub get
@@ -24,14 +17,15 @@ workflows:
       - name: Instalar CocoaPods
         script: |
           find . -name "Podfile" -execdir pod install \;
-      - name: Compilar IPA de release
+      - name: Compilar app iOS sin firmar
         script: |
-          flutter build ipa --release \
-            --export-options-plist=/Users/builder/export_options.plist
+          flutter build ios --release --no-codesign
+      - name: Empaquetar como .ipa
+        script: |
+          mkdir -p build/ios/ipa/Payload
+          cp -r build/ios/iphoneos/Runner.app build/ios/ipa/Payload/
+          cd build/ios/ipa
+          zip -r sahur_server.ipa Payload
+          rm -rf Payload
     artifacts:
-      - build/ios/ipa/*.ipa
-      - /tmp/xcodebuild_logs/*.log
-    publishing:
-      app_store_connect:
-        auth: integration
-        submit_to_testflight: false
+      - build/ios/ipa/sahur_server.ipa
